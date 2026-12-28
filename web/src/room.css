@@ -1,0 +1,394 @@
+.room-header {
+  gap: 26px;
+  min-height: 86px;
+}
+.room-code.plain {
+  font: 650 16px var(--heading);
+  letter-spacing: 0.08em;
+  background: white;
+  min-height: 40px;
+  padding: 0 15px;
+}
+.room-code svg {
+  width: 20px;
+}
+.room-header nav {
+  margin-left: auto;
+}
+.ping {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--green);
+  font-size: 14px;
+  font-weight: 600;
+  margin-right: 10px;
+  font-variant-numeric: tabular-nums;
+}
+.down {
+  color: var(--red);
+}
+.chat-icon {
+  position: relative;
+}
+.chat-icon i {
+  display: block;
+  position: absolute;
+  top: 8px;
+  right: 9px;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: #ff4740;
+}
+.connecting {
+  margin: auto;
+  display: grid;
+  justify-items: center;
+  gap: 15px;
+}
+.lobby {
+  margin: clamp(24px, 6vh, 72px) auto 0;
+  width: 100%;
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(310px, 1fr);
+  align-items: start;
+  gap: 38px;
+  max-width: 980px;
+}
+.lobby.visiting {
+  max-width: 580px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.lobby > section > .spread {
+  margin: 0 0 24px;
+}
+.lobby > section > .spread > .secondary {
+  background: white;
+}
+.lobby-panel,
+.invite-panel {
+  padding: 30px;
+}
+.lobby-panel > .secondary {
+  width: 100%;
+  margin-top: 20px;
+}
+.lobby-panel > .spread:first-child {
+  padding-bottom: 22px;
+  border-bottom: 1px solid var(--line);
+}
+.lobby-panel .pack-title > svg {
+  width: 32px;
+  height: 32px;
+}
+.roster-title {
+  margin: 24px 0 8px;
+}
+.participants {
+  display: flex;
+  flex-direction: column;
+}
+.person {
+  padding-block: 12px;
+}
+.person + .person {
+  border-top: 1px solid #e6ecf9;
+}
+.avatar {
+  display: inline-grid;
+  place-items: center;
+  flex-shrink: 0;
+  height: 44px;
+  width: 44px;
+  border-radius: 50%;
+  font-weight: 770;
+  font-size: 19px;
+}
+.a0 {
+  background: #ffea9d;
+  color: #794800;
+}
+.a1 {
+  background: #e5ddff;
+  color: #583cb4;
+}
+.a2 {
+  background: #d7e6ff;
+  color: #1847a4;
+}
+.a3 {
+  background: #c8f3ed;
+  color: #036359;
+}
+.a4 {
+  background: #ffdfd2;
+  color: #933020;
+}
+.a5 {
+  background: #ffdcec;
+  color: #9e2155;
+}
+.role {
+  gap: 4px;
+  margin-top: 3px;
+  font-size: 13px;
+}
+.role svg {
+  width: 14px;
+  height: 14px;
+}
+.lobby-start {
+  display: grid;
+  gap: 12px;
+  text-align: center;
+  margin-top: 22px;
+}
+.waiting {
+  justify-content: center;
+  text-align: center;
+  padding: 8px 0;
+  font-weight: 600;
+  color: var(--blue-dark);
+}
+.invite {
+  text-align: center;
+}
+.invite p {
+  font-size: 15px;
+  margin-top: 10px;
+}
+.invite .qr {
+  display: block;
+  width: min(222px, 100%);
+  height: auto;
+  margin: 2px auto;
+}
+.join-code {
+  font-family: var(--heading);
+  font-size: 36px;
+  font-weight: 750;
+  letter-spacing: 0.12em;
+  padding-left: 0.12em;
+  line-height: 1.2;
+  color: var(--blue);
+}
+.link-field {
+  display: flex;
+  align-items: center;
+  background: var(--light);
+  border-radius: 13px;
+  margin: 18px 0 8px;
+  padding-right: 4px;
+}
+.link-field input:not([type='checkbox']) {
+  font-size: 15px;
+  background: transparent;
+  border: none;
+  padding-right: 0;
+  color: var(--blue-dark);
+}
+.link-field .icon {
+  color: var(--blue);
+}
+.dialog-content .invite h2 {
+  display: none;
+}
+.menu,
+.manage {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.menu button,
+.manage .plain {
+  justify-content: flex-start;
+  padding: 10px 12px;
+  gap: 14px;
+}
+.menu button:hover {
+  background: var(--light);
+}
+.menu p {
+  margin-bottom: 8px;
+}
+.menu svg {
+  width: 20px;
+}
+.manage {
+  padding-top: 12px;
+}
+.manage .row {
+  padding-left: 12px;
+}
+.messages {
+  height: min(370px, 45dvh);
+  display: flex;
+  flex-direction: column;
+  gap: 15px;
+  overflow: auto;
+  background: var(--light);
+  padding: 14px;
+  border-radius: 14px;
+}
+.messages small {
+  display: inline;
+  margin-left: 4px;
+  font-size: 12px;
+}
+.messages strong {
+  color: var(--blue-dark);
+}
+.messages div {
+  white-space: pre-wrap;
+}
+.timer-settings label {
+  margin-top: 12px;
+  font-weight: 500;
+  gap: 20px;
+}
+.timer-settings input[type='number'] {
+  max-width: 90px;
+  min-height: 44px;
+  text-align: center;
+  padding: 5px;
+}
+input.switch {
+  appearance: none;
+  flex-shrink: 0;
+  width: 48px;
+  height: 28px;
+  background: #a0aecb;
+  border-radius: 18px;
+  padding: 3px;
+  cursor: pointer;
+  margin: 0;
+}
+input.switch:checked {
+  background: var(--blue);
+}
+input.switch:before {
+  display: block;
+  content: '';
+  background: white;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  transition: transform 0.15s;
+}
+input.switch:checked:before {
+  transform: translateX(20px);
+}
+input.switch:disabled {
+  opacity: 0.7;
+  cursor: default;
+}
+@media (max-width: 900px) {
+  .room-header {
+    gap: 16px;
+  }
+  .room-header .ping {
+    display: none;
+  }
+  .lobby {
+    gap: 20px;
+  }
+  .lobby-panel,
+  .invite-panel {
+    padding: 22px;
+  }
+}
+@media (max-width: 760px) {
+  .lobby {
+    margin-top: 12px;
+    max-width: 540px;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .lobby > section > .spread {
+    margin-bottom: 14px;
+  }
+  .room-header .brand {
+    font-size: 0;
+    gap: 0;
+  }
+  .room-header .brand img {
+    width: 36px;
+    height: 36px;
+  }
+  .room-header {
+    gap: 12px;
+    min-height: calc(68px + env(safe-area-inset-top));
+  }
+  .room-header nav {
+    gap: 0;
+  }
+  .room-header nav .icon {
+    width: 42px;
+  }
+  .room-code.plain {
+    background: none;
+    min-height: 44px;
+    gap: 6px;
+    padding: 0;
+  }
+  .room-code svg {
+    width: 18px;
+  }
+  .lobby-panel {
+    padding: 20px;
+  }
+  .roster-title {
+    margin: 18px 0 6px;
+  }
+  .lobby-panel > .spread:first-child {
+    padding-bottom: 15px;
+  }
+  .lobby-start {
+    margin-top: 16px;
+  }
+  .lobby-start small {
+    font-size: 13px;
+  }
+  .hosting {
+    position: relative;
+  }
+}
+@media (max-width: 420px) {
+  .room-header .brand {
+    display: none;
+  }
+  .room-header nav .icon {
+    width: 40px;
+  }
+  .room-header nav svg {
+    width: 20px;
+  }
+  .room-header {
+    gap: 4px;
+  }
+  .lobby > section > .spread > .secondary {
+    padding: 8px;
+    gap: 5px;
+  }
+  .lobby h1 {
+    font-size: 21px;
+  }
+}
+@media (max-width: 355px) {
+  .room-header nav .icon {
+    width: 36px;
+  }
+  .room-code.plain {
+    font-size: 14px;
+  }
+  .lobby h1 {
+    font-size: 18px;
+  }
+  .lobby > section > .spread > .secondary svg {
+    display: none;
+  }
+}
+.about-pack p {
+  font-size: 14px;
+  white-space: pre-wrap;
+}

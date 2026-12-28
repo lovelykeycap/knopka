@@ -1,0 +1,33 @@
+.reading-text {
+  white-space: pre-wrap;
+  text-wrap: pretty;
+}
+.reading-hidden {
+  visibility: hidden;
+  user-select: none;
+}
+
+/* Each stroke straddles the viewport edge. Only the inner half is visible. */
+.buzz-frame {
+  --stroke: clamp(10px, 2vmin, 18px);
+  position: fixed;
+  inset: 0;
+  z-index: 9;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  overflow: hidden;
+  fill: none;
+  stroke: var(--strong);
+  stroke-width: calc(var(--stroke) + 3px);
+}
+.buzz-frame-time {
+  stroke: #ffda59;
+  stroke-width: var(--stroke);
+}
+.buzz-frame-urgent {
+  stroke: #ff493c;
+}
+body:has(.activity:not([hidden])) .buzz-frame {
+  --stroke: 7px;
+}

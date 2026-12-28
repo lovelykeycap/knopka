@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="utf-8"?>
+<package name="Проверка касаний" version="5.0">
+  <rounds><round name="Раунд"><themes><theme name="Кнопка"><questions>
+    <question price="100">
+      <params>
+        <param name="question">Какая из перечисленных планет Солнечной системы находится ближе всего к Солнцу?</param>
+        <param name="answerType">select</param>
+        <param name="answerOptions" type="group">
+          <param name="1">Меркурий</param>
+          <param name="2">Венера</param>
+          <param name="3">Земля</param>
+          <param name="4">Марс</param>
+          <param name="5">Юпитер</param>
+          <param name="6">Сатурн</param>
+          <param name="7">Уран</param>
+          <param name="8">Нептун</param>
+        </param>
+      </params>
+      <right><answer>1</answer></right>
+    </question>
+    <question price="200">
+      <params>
+        <param name="answerType">point</param>
+        <param name="question" type="content">
+          <item waitForFinish="false">Найдите фигуру
+по описанию.
+
+Первая подсказка
+У неё нет углов.
+
+Вторая подсказка
+Она между двумя
+другими фигурами.
+
+Коснитесь её центра.</item>
+          <item type="image" isRef="true">circles.png</item>
+        </param>
+      </params>
+      <right><answer>0.5,0.5,3.846</answer></right>
+    </question>
+    <question price="300">
+      <params>
+        <param name="question" type="content">
+          <item type="html"><![CDATA[<div data-si="test">2 + 2 = ?</div>]]></item>
+        </param>
+      </params>
+      <right><answer>4</answer></right>
+    </question>
+  </questions></theme></themes></round></rounds>
+</package>
