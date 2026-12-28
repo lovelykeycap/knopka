@@ -1,0 +1,97 @@
+<?xml version="1.0" encoding="utf-8"?>
+<package xmlns="https://github.com/VladimirKhil/SI/blob/master/assets/siq_5.xsd"
+         name="Пять чувств" version="5.0" language="ru-RU">
+  <info>
+    <authors><author>Локальная викторина</author></authors>
+    <comments>Тестовый пак с картинками, звуком и HTML. Всё необходимое внутри архива.</comments>
+  </info>
+  <rounds>
+    <round name="Разминка">
+      <themes>
+        <theme name="Мультимедиа">
+          <questions>
+            <question price="100">
+              <params>
+                <param name="question" type="content">
+                  <item waitForFinish="false">Какая фигура повторяется трижды?</item>
+                  <item type="image" isRef="true">Фигуры 1.png</item>
+                </param>
+                <param name="answer" type="content">
+                  <item type="image" isRef="true">circles.png</item>
+                </param>
+              </params>
+              <right><answer>Круг</answer></right>
+            </question>
+            <question price="200">
+              <params>
+                <param name="question" type="content">
+                  <item waitForFinish="false">Сколько щелчков прозвучало?</item>
+                  <item type="audio" placement="background" isRef="true">click.wav</item>
+                </param>
+              </params>
+              <right><answer>2</answer></right>
+            </question>
+            <question price="300">
+              <params>
+                <param name="question" type="content">
+                  <item waitForFinish="false">Какое число пропущено?</item>
+                  <item type="html" isRef="true">sequence.html</item>
+                </param>
+              </params>
+              <right><answer>8</answer></right>
+            </question>
+          </questions>
+        </theme>
+        <theme name="Особый случай">
+          <questions>
+            <question type="noRisk" price="100">
+              <params>
+                <param name="question" type="content"><item>Сколько рёбер у куба?</item></param>
+              </params>
+              <right><answer>12</answer></right>
+            </question>
+            <question type="secret" price="200">
+              <params>
+                <param name="theme">Ботаника</param>
+                <param name="selectionMode">any</param>
+                <param name="price" type="numberSet"><numberSet minimum="100" maximum="300" step="100"/></param>
+                <param name="question" type="content"><item>Из какого клубня обычно готовят драники?</item></param>
+              </params>
+              <right><answer>Картофель</answer><answer>Картошка</answer></right>
+            </question>
+            <question type="stake" price="300">
+              <params>
+                <param name="question" type="content"><item>Как называется столица Исландии?</item></param>
+              </params>
+              <right><answer>Рейкьявик</answer></right>
+            </question>
+          </questions>
+        </theme>
+      </themes>
+    </round>
+    <round name="Финал" type="final">
+      <themes>
+        <theme name="Время">
+          <questions>
+            <question price="0">
+              <params>
+                <param name="question" type="content"><item>Сколько минут в трёх четвертях часа?</item></param>
+              </params>
+              <right><answer>45</answer></right>
+            </question>
+          </questions>
+        </theme>
+        <theme name="Календарь">
+          <questions>
+            <question price="0">
+              <params>
+                <param name="question" type="content"><item>Сколько месяцев в году содержат ровно 30 дней?</item></param>
+              </params>
+              <right><answer>4</answer></right>
+            </question>
+          </questions>
+        </theme>
+      </themes>
+    </round>
+  </rounds>
+</package>

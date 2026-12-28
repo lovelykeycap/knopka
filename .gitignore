@@ -1,0 +1,10 @@
+node_modules/
+/web/dist/
+/build/
+/dist/
+/release/
+.impeccable/
+.DS_Store
+*.siq
+.env
+.env.*

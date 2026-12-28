@@ -1,0 +1,301 @@
+.pack-title .cover {
+  width: 62px;
+  height: 62px;
+  flex-shrink: 0;
+  object-fit: cover;
+  border-radius: 12px;
+}
+.restriction {
+  display: inline-block;
+  font-size: 13px;
+  border: 1px solid currentColor;
+  color: var(--red);
+  border-radius: 6px;
+  padding: 1px 5px;
+}
+.about-pack small {
+  margin-top: 8px;
+}
+.options {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  width: min(760px, 100%);
+}
+.options button {
+  background: #122f88;
+  color: white;
+  padding: 10px 15px;
+  justify-content: start;
+  text-align: left;
+  min-height: 54px;
+}
+.options button:not(:disabled) {
+  background: var(--surface);
+  color: var(--ink);
+}
+.options button b {
+  display: grid;
+  place-items: center;
+  min-width: 30px;
+  min-height: 30px;
+  color: var(--ink);
+  background: #dce7ff;
+  border-radius: 8px;
+}
+.options button.selected,
+.options button:enabled:hover {
+  background: #ffdf7b;
+  color: var(--ink);
+}
+.answering .yes,
+.answering .no {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 14px;
+  background: white;
+  padding: 6px 12px;
+  border-radius: 8px;
+}
+.context-line {
+  color: white;
+  font-size: clamp(18px, 2.1vw, 28px);
+  font-weight: 620;
+  max-width: 60ch;
+}
+.stage-body:has(.options) .prompt {
+  font-size: clamp(18px, 2vw, 26px);
+}
+.stage-body:has(.options) :is(video, img) {
+  max-height: 34dvh;
+}
+.map-group {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  max-width: 100%;
+}
+.map-group .map {
+  display: block;
+  position: relative;
+  min-height: 0;
+  max-width: 100%;
+  border-radius: 10px;
+  overflow: hidden;
+  padding: 0;
+  user-select: none;
+  transition: none;
+}
+.map-group .map:enabled {
+  cursor: crosshair;
+  transform: none;
+}
+.map-group .map img {
+  display: block;
+  max-height: 50dvh;
+  max-width: 100%;
+  height: auto;
+  width: auto;
+}
+.map-group .row {
+  justify-content: center;
+  flex-wrap: wrap;
+}
+.map .target,
+.map .guess {
+  display: grid;
+  place-items: center;
+  position: absolute;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
+.map .target {
+  aspect-ratio: 1;
+  border: 3px solid #45ff8a;
+  box-shadow: 0 0 0 2px #061530;
+  background: #10df5e45;
+  color: #45ff8a;
+  border-radius: 50%;
+}
+.map .guess {
+  color: #ffde36;
+}
+.map .guess svg,
+.map .target svg {
+  width: 25px;
+  height: 25px;
+  filter: drop-shadow(0 1px 2px black);
+  stroke-width: 3;
+}
+dialog:has(.large-map) {
+  max-width: 98vw;
+  width: max-content;
+  max-height: 98dvh;
+}
+.large-map .map img {
+  max-height: calc(95dvh - 166px);
+  max-width: calc(98vw - 42px);
+}
+.mark-point {
+  min-height: 44px;
+  font-size: 15px;
+  padding-inline: 12px;
+}
+.activity-intro {
+  display: grid;
+  justify-items: center;
+  gap: 12px;
+  padding: 4px 0;
+}
+.activity-intro b {
+  font-size: 22px;
+}
+.activity-intro p {
+  color: #eaf1ff;
+  max-width: 38ch;
+}
+.activity-intro .secondary {
+  margin-top: 5px;
+}
+@media (min-width: 720px), (orientation: landscape) {
+  .rotate-tip {
+    display: none;
+  }
+}
+body:has(.activity:not([hidden])) {
+  overflow: hidden;
+}
+.activity:not([hidden]) {
+  position: fixed;
+  inset: 0;
+  z-index: 8;
+  background: #0d1832;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom)
+    env(safe-area-inset-left);
+  max-width: none;
+  isolation: isolate;
+}
+.activity .activity-bar,
+.activity .keypad {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 6px;
+  max-width: none;
+  padding: 4px 10px;
+  min-height: 50px;
+}
+.activity .activity-bar .icon,
+.activity .keypad button {
+  color: white;
+  background: #203869;
+}
+.activity .activity-bar .icon svg {
+  width: 20px;
+}
+.activity-status {
+  font-size: 14px;
+  line-height: 1.15;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.activity .activity-error {
+  background: #fee4a3;
+  padding: 6px 10px;
+  color: var(--ink);
+}
+.frame-slot {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+.activity .frame-slot iframe {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  max-height: none;
+  max-width: none;
+  border-radius: 0;
+}
+.activity .keypad button {
+  padding: 0 4px;
+  flex: 1;
+  max-width: 105px;
+  touch-action: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+  min-height: 48px;
+}
+.activity .keypad button:active {
+  background: var(--blue);
+}
+@media (max-width: 680px) {
+  .options {
+    grid-template-columns: 1fr;
+    gap: 6px;
+  }
+  .options button {
+    min-height: 46px;
+    padding: 8px 10px;
+    font-size: 15px;
+  }
+  .stage-body:has(.options) {
+    gap: 12px;
+    padding: 12px;
+  }
+  .activity .keypad,
+  .activity .activity-bar {
+    padding: 4px;
+    gap: 4px;
+  }
+  .activity .activity-bar .icon {
+    width: 38px;
+    min-height: 40px;
+    height: 40px;
+  }
+  .activity .activity-bar .danger {
+    padding: 8px;
+  }
+  .activity .time {
+    font-size: 14px;
+  }
+  .activity .time svg {
+    display: none;
+  }
+  .map-group .row {
+    gap: 6px;
+  }
+  .mark-point {
+    font-size: 14px;
+    padding-inline: 10px;
+  }
+  .map-group .row button svg {
+    display: none;
+  }
+}
+@media (max-width: 374px) {
+  .cells:has(button:nth-child(6)) {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+.media-tools {
+  font-size: 14px;
+  max-width: min(440px, 100%);
+  font-weight: 500;
+}
+.media-tools summary {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+  padding: 6px;
+}
+.media-tools p {
+  margin: 6px 0;
+}
