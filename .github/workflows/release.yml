@@ -30,7 +30,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          git for-each-ref --format='%(contents)' "$GITHUB_REF" > "$RUNNER_TEMP/notes.md"
           gh release create "$GITHUB_REF_NAME" dist/knopka-*.zip dist/ffmpeg-sources.tar \
             --repo "$GITHUB_REPOSITORY" --verify-tag \
             --title "Кнопка ${GITHUB_REF_NAME#v}" \
-            --notes-from-tag
+            --notes-file "$RUNNER_TEMP/notes.md"
