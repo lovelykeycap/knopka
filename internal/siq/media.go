@@ -7,6 +7,7 @@ import (
 	"math"
 	"net/url"
 	"path"
+	"regexp"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -33,9 +34,6 @@ func aliases(s string) []string {
 		names = append(names, decoded)
 		s = decoded
 	}
-	if strings.Contains(s, "+") {
-		names = append(names, strings.ReplaceAll(s, "+", " "))
-	}
 	return names
 }
 
@@ -45,8 +43,7 @@ type fileIndex struct {
 
 func indexFiles(files []*zip.File, prefix string) fileIndex {
 	index := fileIndex{make(map[string]*zip.File), make(map[string]*zip.File)}
-	// Register all literal names first. A decoded alias such as "a+b.jpg"
-	// -> "a b.jpg" must not shadow a real "a b.jpg" in the same folder.
+	// Register all literal names before URI-decoded aliases.
 	for _, f := range files {
 		if f.Mode().IsRegular() && utf8.ValidString(f.Name) {
 			index.add(strings.TrimPrefix(slash(f.Name), prefix), f)
@@ -94,8 +91,28 @@ func (index fileIndex) lookup(name string) *zip.File {
 	return index.folded[strings.ToLower(name)]
 }
 
+// A plus is literal in a URI path. Try the old form-style substitution
+// only after normal lookups, so "a+b" can never shadow "a%20b" in a ZIP.
+func mediaNames(ref string) []string {
+	names := aliases(strings.TrimPrefix(slash(ref), "/"))
+	for _, name := range names {
+		if strings.Contains(name, "+") {
+			names = append(names, strings.ReplaceAll(name, "+", " "))
+		}
+		if strings.Contains(name, " ") {
+			names = append(names, strings.ReplaceAll(name, " ", "+"))
+		}
+	}
+	return names
+}
+
 func (p *importer) localMedia(folder, ref string) string {
-	for _, name := range aliases(strings.TrimPrefix(slash(ref), "/")) {
+	names := mediaNames(ref)
+	if strings.HasPrefix(ref, "@") {
+		// Some migrated packs kept the legacy marker alongside isRef.
+		names = append(names, mediaNames(ref[1:])...)
+	}
+	for _, name := range names {
 		key := folder + "/" + name
 		if f := p.files.lookup(key); f != nil {
 			return p.mediaID(f, name)
@@ -122,7 +139,7 @@ func (p *importer) fragment(raw item) model.Item {
 		Type:      lower(raw.Type),
 		Placement: lower(raw.Placement),
 		Duration:  seconds(first(raw.Duration, raw.Time)),
-		Wait:      lower(raw.Wait) != "false" && raw.Wait != "0" && legacyTime != -1,
+		Wait:      lower(raw.Wait) != "false" && strings.TrimSpace(raw.Wait) != "0" && legacyTime != -1,
 	}
 	if out.Placement == "" {
 		out.Placement = "screen"
@@ -136,7 +153,8 @@ func (p *importer) fragment(raw item) model.Item {
 		out.Type, out.Placement = "audio", "background"
 	}
 	value := strings.TrimSpace(raw.Value)
-	if out.Type == "text" {
+	if out.Type == "text" || value == "" {
+		out.Type = "text"
 		out.Text = value
 		return out
 	}
@@ -153,9 +171,12 @@ func (p *importer) fragment(raw item) model.Item {
 		out.Type, out.Text = "text", value
 		return out
 	}
-	ref := strings.TrimPrefix(value, "@")
-	remote, err := url.Parse(ref)
-	if err == nil && remote.Host != "" && (remote.Scheme == "https" || remote.Scheme == "http") && !yes(raw.Ref) && value == ref {
+	ref := value
+	if !yes(raw.Ref) {
+		ref = strings.TrimPrefix(value, "@")
+	}
+	remote, err := url.Parse(value)
+	if err == nil && remote.Host != "" && (remote.Scheme == "https" || remote.Scheme == "http") && !yes(raw.Ref) {
 		if out.Type == "html" || remote.User != nil {
 			p.warn("Внешняя HTML-страница или ссылка с логином пропущена.")
 			out.Type, out.Text = "text", "Внешняя ссылка недоступна"
@@ -202,9 +223,12 @@ func (p *importer) scanHTML(file *zip.File) bool {
 	return err != nil || len(data) > maxHTMLScan || activeHTML(data)
 }
 
+var inlineEvent = regexp.MustCompile(`\son[a-z]+\s*=`)
+
 func activeHTML(data []byte) bool {
 	lowercase := bytes.ToLower(data)
-	return bytes.Contains(lowercase, []byte("<script")) || bytes.Contains(lowercase, []byte("data-si="))
+	return bytes.Contains(lowercase, []byte("<script")) || bytes.Contains(lowercase, []byte("data-si=")) ||
+		inlineEvent.Match(lowercase)
 }
 
 func seconds(s string) int {

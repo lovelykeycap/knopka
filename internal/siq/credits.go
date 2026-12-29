@@ -2,6 +2,7 @@ package siq
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -9,6 +10,8 @@ import (
 // Keep individual credits short as each may be reused across many questions.
 type credits struct {
 	author, source string
+	notes          []string
+	showman        string
 }
 
 func (p *importer) resolveReferences(data *document) {
@@ -53,10 +56,16 @@ func (p *importer) directory(filename string, groups []reference) map[string]str
 }
 
 func (p *importer) credits(i info, parent credits) credits {
-	return credits{
-		author: resolve(i.Authors, p.authors, parent.author),
-		source: resolve(i.Sources, p.sources, parent.source),
+	c := parent
+	c.author = resolve(i.Authors, p.authors, parent.author)
+	c.source = resolve(i.Sources, p.sources, parent.source)
+	// Private notes follow the package hierarchy but never enter the
+	// public comment. Reuse shared text when the child adds no new note.
+	if note := strings.TrimSpace(i.ShowmanComments); note != "" && !slices.Contains(c.notes, note) {
+		c.notes = append(c.notes, note)
+		c.showman = strings.Join(c.notes, "\n")
 	}
+	return c
 }
 
 func resolve(values []string, entries map[string]string, fallback string) string {

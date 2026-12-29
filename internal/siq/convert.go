@@ -57,9 +57,10 @@ func (p *importer) convert(data document) *model.Package {
 	}
 	for i, raw := range data.Rounds {
 		roundCredits := p.credits(raw.Info, base)
+		roundType := lower(raw.Type)
 		r := model.Round{
 			Name:  first(raw.Name, fmt.Sprintf("Раунд %d", i+1)),
-			Final: lower(raw.Type) == "final",
+			Final: roundType == "final" || roundType == "themelist",
 		}
 		for j, t := range raw.Themes {
 			themeCredits := p.credits(t.Info, roundCredits)
@@ -103,16 +104,24 @@ func (p *importer) question(src question, final bool, index int, parent credits)
 			params[lower(v.Name)] = v
 		}
 	}
-	kind := p.kind(first(src.Type, src.Legacy.Name), params, final)
+	// Legacy <type name="simple"/> meant the round default. In SIQ 5 an
+	// explicit type="simple" requests a buzzer even in a final round.
+	name := strings.TrimSpace(src.Type)
+	if name == "" && lower(src.Legacy.Name) != "simple" {
+		name = src.Legacy.Name
+	}
+	kind := p.kind(name, params, final)
+	questionCredits := p.credits(src.Info, parent)
 	q := model.Question{
 		Type:            kind,
+		FirstCorrect:    kind == "forAll" && lower(params["completionmode"].Value) == "firstcorrect",
 		Price:           int(price),
 		Theme:           strings.TrimSpace(params["theme"].Value),
 		Self:            yes(params["self"].Value),
 		Right:           nonempty(src.Right),
 		Wrong:           nonempty(src.Wrong),
-		Comments:        p.credits(src.Info, parent).comment(src.Info.Comments),
-		ShowmanComments: strings.TrimSpace(src.Info.ShowmanComments),
+		Comments:        questionCredits.comment(src.Info.Comments),
+		ShowmanComments: questionCredits.showman,
 	}
 	if src.Script != nil {
 		p.warn("В паке есть пользовательский сценарий. Использованы стандартные правила типа вопроса.")
@@ -126,8 +135,11 @@ func (p *importer) question(src question, final bool, index int, parent credits)
 		}
 		v, ok := params["price"]
 		if !ok {
-			v = params["cost"]
+			v, ok = params["cost"]
 		}
+		// In SIQ 5 an omitted price keeps the nominal value. An explicit
+		// zero range (or a legacy cat without cost) offers round extremes.
+		q.UseNominal = !ok && strings.HasPrefix(lower(src.Type), "secret")
 		q.Min, q.Max, q.Step = priceRange(v)
 	}
 	// Some packages contain both a migration result and the old scenario.
@@ -150,22 +162,27 @@ func (p *importer) question(src question, final bool, index int, parent credits)
 }
 
 func (p *importer) fragments(v param, legacy []item) []model.Item {
-	items := v.Items
-	if len(items) == 0 {
-		if text := strings.TrimSpace(v.Value); text != "" {
-			items = []item{{Value: text}}
-		} else {
-			items = legacy
-		}
+	if len(v.Items) == 0 && strings.TrimSpace(v.Value) != "" {
+		v.Items = []item{{Value: v.Value}}
 	}
+	if parts := p.parts(v.Items); len(parts) != 0 {
+		return parts
+	}
+	return p.parts(legacy)
+}
+
+func (p *importer) parts(items []item) []model.Item {
 	var out []model.Item
 	for _, raw := range items {
 		if lower(raw.Type) == "marker" {
 			continue
 		}
 		part := p.fragment(raw)
-		if part.Text != "" || part.MediaID != "" {
+		if part.Text != "" || part.MediaID != "" || part.Duration > 0 {
 			out = append(out, part)
+		} else if part.Wait && len(out) > 0 {
+			// A blank separator still ends a simultaneous group.
+			out[len(out)-1].Wait = true
 		}
 	}
 	return out
@@ -173,16 +190,21 @@ func (p *importer) fragments(v param, legacy []item) []model.Item {
 
 func (p *importer) kind(name string, params map[string]param, final bool) string {
 	switch lower(name) {
-	case "", "simple":
+	case "":
 		if final {
 			return "stakeAll"
+		}
+		return "simple"
+	case "simple", "withbutton":
+		if final {
+			return "withButton"
 		}
 		return "simple"
 	case "stake", "auction":
 		return "stake"
 	case "stakeall":
 		return "stakeAll"
-	case "norisk", "sponsored":
+	case "norisk", "sponsored", "foryourself":
 		return "noRisk"
 	case "secretpublicprice":
 		return "secretPublicPrice"
@@ -198,8 +220,6 @@ func (p *importer) kind(name string, params map[string]param, final bool) string
 		return "secret"
 	case "forall":
 		return "forAll"
-	case "foryourself":
-		return "forYourself"
 	default:
 		p.warn("Тип «%s» не поддерживается. Использованы правила раунда.", name)
 		if final {
@@ -229,7 +249,7 @@ func priceRange(v param) (int, int, int) {
 	if hi < lo {
 		hi = lo
 	}
-	if step == 0 {
+	if step == 0 || step > hi-lo {
 		step = hi - lo
 	}
 	return lo, hi, step

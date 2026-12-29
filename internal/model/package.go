@@ -24,16 +24,19 @@ type Theme struct {
 
 type Question struct {
 	Price                     int    // Negative means an unavailable cell.
-	Type                      string // simple, stake, stakeAll, secret, secretPublicPrice, secretNoQuestion, noRisk, forAll, forYourself
+	Type                      string // simple, withButton, stake, stakeAll, secret, secretPublicPrice, secretNoQuestion, noRisk, forAll, forYourself
 	Theme                     string // Override for a secret question.
 	Min, Max, Step            int
+	UseNominal                bool // A secret with no SIQ 5 price parameter keeps its cell price, even zero.
 	Self                      bool
 	Content, Answer           []Item
 	AnswerType                string // select, number, point, or empty for a free answer.
 	AnswerOptions             []Option
 	AnswerDuration            int // Seconds for buzzing or submitting a direct answer.
+	FirstCorrect              bool
 	AnswerDeviation           float64
 	Target                    *Point
+	ExtraTargets              []Point
 	Right, Wrong              []string
 	Comments, ShowmanComments string
 }
@@ -57,6 +60,7 @@ type Point struct {
 
 type Item struct {
 	Type        string `json:"type"` // text, image, audio, video, html
+	Option      bool   `json:"option,omitempty"`
 	Interactive bool   `json:"interactive,omitempty"`
 	Text        string `json:"text,omitempty"`
 	MediaID     string `json:"url,omitempty"` // Opaque local asset id or explicit external URL.
