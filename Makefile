@@ -1,6 +1,7 @@
-.PHONY: build web test check macos windows linux release
+.PHONY: build web test check macos windows linux release macos-server
 
 GO_BUILD = go build -trimpath -buildvcs=false -ldflags="-s -w"
+RELEASE_BUILD = go build -trimpath -buildvcs=false -ldflags="-s -w -X quizlan/internal/siq.bundledFFmpeg=$(1)"
 
 web:
 	npm run build
@@ -15,16 +16,20 @@ test: web
 check: test
 	npm run check:browser
 
-macos: web
-	$(GO_BUILD) -o build/knopka-macos .
+macos-server: web
+	sh packaging/macos/ffmpeg.sh build/ffmpeg/macos
+	CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 $(call RELEASE_BUILD,ffmpeg) -o build/knopka-macos .
+
+macos: macos-server
 	sh packaging/macos/build.sh build/knopka-macos
 
 windows: web
-	CGO_ENABLED=0 GOOS=windows GOARCH=amd64 $(GO_BUILD) -o build/knopka-windows.exe .
+	python3 packaging/ffmpeg.py windows
+	CGO_ENABLED=0 GOOS=windows GOARCH=amd64 $(call RELEASE_BUILD,libexec/ffmpeg.exe) -o build/windows/Кнопка.exe .
 
 linux: web
-	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 $(GO_BUILD) -o build/knopka-linux .
+	python3 packaging/ffmpeg.py linux
+	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 $(call RELEASE_BUILD,libexec/ffmpeg) -o build/linux/knopka .
 
-release: windows linux
-	CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 $(GO_BUILD) -o build/knopka-macos-arm64 .
+release: windows linux macos-server
 	python3 packaging/pack.py

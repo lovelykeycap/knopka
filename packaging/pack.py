@@ -18,14 +18,10 @@ def source_epoch():
     return int(commit.stdout.strip() or Path("Makefile").stat().st_mtime)
 
 
-def pack(archive, source, name, timestamp):
+def pack(archive, root, paths, timestamp):
     with ZipFile(archive, "w") as out:
-        paths = [source]
-        if source.is_dir():
-            paths.extend(sorted(source.rglob("*")))
         for path in paths:
-            target = Path(name) / path.relative_to(source)
-            entry = ZipInfo.from_file(path, str(target))
+            entry = ZipInfo.from_file(path, str(path.relative_to(root)))
             entry.date_time = timestamp
             if entry.is_dir():
                 out.writestr(entry, b"")
@@ -40,13 +36,15 @@ with tempfile.TemporaryDirectory(dir="build") as directory:
     work = Path(directory)
     app = work / "Кнопка.app"
     subprocess.run(
-        ["sh", "packaging/macos/build.sh", "build/knopka-macos-arm64"],
+        ["sh", "packaging/macos/build.sh", "build/knopka-macos"],
         env=dict(os.environ, APP_PATH=str(app), SOURCE_DATE_EPOCH=str(epoch)),
         check=True,
     )
-    pack(work / "knopka-macos-arm64.zip", app, app.name, timestamp)
-    pack(work / "knopka-windows-x64.zip", Path("build/knopka-windows.exe"), "Кнопка.exe", timestamp)
-    pack(work / "knopka-linux-x64.zip", Path("build/knopka-linux"), "knopka", timestamp)
+    pack(work / "knopka-macos-arm64.zip", work, [app, *sorted(app.rglob("*"))], timestamp)
+    for platform, executable, helper in (("windows", "Кнопка.exe", "ffmpeg.exe"), ("linux", "knopka", "ffmpeg")):
+        root = Path("build") / platform
+        paths = [root / executable, root / "libexec" / helper, root / "libexec/FFmpeg.txt"]
+        pack(work / f"knopka-{platform}-x64.zip", root, paths, timestamp)
 
     dist = Path("dist")
     dist.mkdir(exist_ok=True)

@@ -4,6 +4,7 @@ cd "$(dirname "$0")/../.."
 
 app=${APP_PATH:-release/Кнопка.app}
 server=${1:-build/knopka-macos}
+helper=build/ffmpeg/macos
 macos="$app/Contents/MacOS"
 resources="$app/Contents/Resources"
 test -f "$server" || { echo "Сначала соберите $server" >&2; exit 1; }
@@ -11,12 +12,14 @@ mkdir -p "$macos" "$resources"
 work=$(mktemp -d build/.knopka.XXXXXX)
 trap 'rm -rf "$work"' EXIT
 install -m 755 "$server" "$work/knopka-server"
+install -m 755 "$helper/ffmpeg" "$work/ffmpeg"
+codesign --force --sign - "$work/ffmpeg"
 xcrun clang -arch "$(lipo -archs "$server")" -Os -Wall -mmacosx-version-min=13.0 -fobjc-arc -framework Cocoa \
     packaging/macos/main.m -o "$work/Knopka"
 
 # Identify the embedded site/server and the native launcher, independently
 # of the build directory and the time the package was assembled.
-build=$(cat "$work/knopka-server" "$work/Knopka" packaging/macos/Info.plist | shasum -a 256 | cut -c 1-12)
+build=$(cat "$work/knopka-server" "$work/Knopka" "$work/ffmpeg" packaging/macos/Info.plist | shasum -a 256 | cut -c 1-12)
 cp packaging/macos/Info.plist "$work/Info.plist"
 plutil -insert KnopkaBuild -string "$build" "$work/Info.plist"
 if [ -n "${SOURCE_DATE_EPOCH:-}" ]; then
@@ -41,6 +44,9 @@ plutil -insert KnopkaBuiltAt -string "$built_at" "$work/Info.plist"
 )
 # Replace the files instead of writing to binaries mapped by a running game.
 codesign --force --sign - "$work/knopka-server"
+mkdir -p "$resources/licenses"
+cp -R "$helper/licenses/." "$resources/licenses/"
+mv -f "$work/ffmpeg" "$macos/ffmpeg"
 mv -f "$work/knopka-server" "$macos/knopka-server"
 mv -f "$work/Knopka" "$macos/Knopka"
 mv -f "$work/Knopka.icns" "$resources/Knopka.icns"

@@ -31,6 +31,10 @@ go run .
 
 ## Сборка
 
-`make build` создаёт исполняемый файл в `build/`. На Mac с установленными Command Line Tools команда `make macos` собирает `release/Кнопка.app`. Для сборки трёх архивов в `dist/` запустите `make release` на Mac с Python 3. В каждый архив входит только приложение для выбранной платформы.
+`make build` создаёт сервер для разработки в `build/`. Он и `go run .` ищут FFmpeg в `PATH` при необходимости преобразовать аудио или видео.
 
-При отправке тега вида `v1.0.0` в GitHub [сценарий релиза](../.github/workflows/release.yml) запускает тесты, собирает архивы и публикует их в GitHub Releases. Имена архивов совпадают со ссылками в [README](../README.md).
+`make macos` на Mac с Apple Silicon и Command Line Tools собирает `release/Кнопка.app`. При первой сборке [скрипт](../packaging/macos/ffmpeg.sh) скачивает исходники FFmpeg, x264 и dav1d, проверяет контрольные суммы и собирает автономный конвертер. Повторные сборки используют кеш в `build/ffmpeg/macos`.
+
+`make release` на том же Mac с Python 3 создаёт три ZIP в `dist/`. В macOS конвертер находится внутри приложения, в Windows и Linux — в папке `libexec` рядом с программой. [Скрипт упаковки](../packaging/ffmpeg.py) извлекает проверенные версии для x64 из архивов imageio-ffmpeg. Для сборки нужен интернет, для работы конвертера он не требуется. Чтобы проверить автоматический переход на совместимую дорожку, запустите `KNOPKA_BINARY="$PWD/release/Кнопка.app/Contents/MacOS/knopka-server" CHECK_FFMPEG=1 npm run check:browser`.
+
+При отправке аннотированного тега вида `v1.1.0` [сценарий релиза](../.github/workflows/release.yml) запускает тесты и публикует сборки в GitHub Releases. Описание релиза берётся из сообщения тега. Команда `python3 packaging/ffmpeg.py sources` после `make release` собирает отдельный архив с исходниками FFmpeg для трёх платформ, зависимостями сборки macOS и рецептом сборки Linux.

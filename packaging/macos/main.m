@@ -81,13 +81,10 @@ static CFDataRef Reopen(CFMessagePortRef port, SInt32 msg, CFDataRef data, void 
         [self fail:@"В приложении отсутствует файл сервера."];
         return;
     }
-    NSMutableDictionary *env = NSProcessInfo.processInfo.environment.mutableCopy;
-    env[@"PATH"] = [@"/opt/homebrew/bin:/usr/local/bin:" stringByAppendingString:env[@"PATH"] ?: @"/usr/bin:/bin"];
     NSPipe *pipe = [NSPipe pipe];
     self.server = [NSTask new];
     self.server.executableURL = executable;
     self.server.arguments = @[@"-open=false"];
-    self.server.environment = env;
     self.server.standardOutput = pipe;
     self.server.standardError = pipe;
     NSError *error;
