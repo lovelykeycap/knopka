@@ -22,6 +22,7 @@ type Game struct {
 
 	phase    string
 	turn     uint64
+	phaseID  uint64
 	deadline time.Time
 	pausedAt time.Time
 	presentation
@@ -31,6 +32,7 @@ type Game struct {
 	chooser           string
 	play              *play
 	selection, ruling *checkpoint
+	checkedKeys       map[*model.Question]bool // Private checks survive restoring a board checkpoint.
 }
 
 func New() *Game {
@@ -83,7 +85,7 @@ func Describe(pack *model.Package) *PackageInfo {
 	return info
 }
 
-func (g *Game) Join(id, name, role string) error {
+func (g *Game) CanJoin(id, name, role string) error {
 	name = strings.TrimSpace(name)
 	if name == "" || utf8.RuneCountInString(name) > 24 || strings.IndexFunc(name, unicode.IsControl) >= 0 {
 		return errors.New("Введите имя от 1 до 24 символов")
@@ -94,6 +96,9 @@ func (g *Game) Join(id, name, role string) error {
 	if role != "host" && role != "player" && role != "spectator" {
 		return errors.New("Неизвестная роль")
 	}
+	if role == "player" && g.phase == "finished" {
+		return errors.New("Игра завершена. Войдите зрителем или дождитесь новой игры")
+	}
 	for _, p := range g.players {
 		if strings.EqualFold(name, p.Name) {
 			return errors.New("Такое имя уже занято")
@@ -103,12 +108,26 @@ func (g *Game) Join(id, name, role string) error {
 		}
 	}
 
-	g.players = append(g.players, &Player{ID: id, Name: name, Role: role, Online: true})
-	if role == "player" {
-		g.clearHistory()
+	return nil
+}
+
+func (g *Game) Join(id, name, role string) error {
+	if err := g.CanJoin(id, name, role); err != nil {
+		return err
 	}
-	if role == "player" && g.chooser == "" && g.board != nil {
-		g.chooser = id
+	p := &Player{ID: id, Name: strings.TrimSpace(name), Role: role, Online: true}
+	g.players = append(g.players, p)
+	if role == "player" {
+		p.Waiting = g.board != nil && (g.pack.Rounds[g.round].Final || g.play != nil && g.phase != "give")
+		if !p.Waiting {
+			g.clearHistory()
+		}
+		if g.chooser == "" && g.board != nil && g.canPlayRound(p) {
+			g.chooser = id
+		}
+		if g.phase == "give" {
+			g.recipients()
+		}
 	}
 	return nil
 }
@@ -150,7 +169,12 @@ func (g *Game) Leave(id string) {
 	}
 	if g.chooser == id {
 		g.chooser = g.firstPlayer()
-		g.turn++
+		// Only the chooser's own decisions change hands. Preserve in-flight
+		// buzzes, bets and answers while their original window is still open.
+		switch g.phase {
+		case "board", "eliminate", "give":
+			g.turn++
+		}
 	}
 	q := g.play
 	if q == nil || g.phase == "reveal" {
@@ -163,17 +187,12 @@ func (g *Game) Leave(id string) {
 	switch {
 	case g.chooser == "":
 		g.reveal(now)
+	case g.phase == "buzz":
+		g.openBuzz(now)
 	case g.phase == "give":
 		g.recipients()
 	case g.phase == "bid":
-		q.bidders = slices.DeleteFunc(q.bidders, func(v string) bool { return v == id })
-		if q.leader == id {
-			q.leader = ""
-			q.price, q.allIn = min(q.source.Price, scoreLimit), false
-		}
-		if q.active == id || q.leader == "" {
-			g.advanceBid(now)
-		}
+		g.removeBidder(id, now)
 	case g.phase == "bet" && g.allReady():
 		g.closeBets(now)
 	case g.phase == "write" && g.allReady():
@@ -195,6 +214,7 @@ func (g *Game) enter(phase string) {
 	g.phase, g.deadline = phase, time.Time{}
 	g.presentation = presentation{}
 	g.turn++
+	g.phaseID = g.turn
 }
 
 // Tick advances at most one phase. A delayed server tick never uses up the
@@ -271,6 +291,9 @@ func (g *Game) Apply(id string, c Command, now time.Time) error {
 		if next.ReadingSpeed < 5 || next.ReadingSpeed > 60 || next.FalseStartTime < 1 || next.FalseStartTime > 10 {
 			return errors.New("Задайте скорость от 5 до 60 знаков в секунду и блокировку от 1 до 10 секунд")
 		}
+		if next == g.settings {
+			return nil
+		}
 		g.settings = next
 		g.clearHistory()
 		g.turn++
@@ -282,6 +305,7 @@ func (g *Game) Apply(id string, c Command, now time.Time) error {
 		g.finish()
 	case "reset":
 		g.clearHistory()
+		g.checkedKeys = nil
 		g.reset()
 	case "round":
 		g.clearHistory()
@@ -305,12 +329,34 @@ func (g *Game) Apply(id string, c Command, now time.Time) error {
 		if !g.playing(target) || c.Amount < -scoreLimit || c.Amount > scoreLimit {
 			return errors.New("Проверьте игрока и значение счёта")
 		}
+		if c.ExpectedScore != nil && target.Score != *c.ExpectedScore {
+			return errors.New("Счёт уже изменился. Проверьте новое значение")
+		}
+		if target.Score == c.Amount {
+			return nil
+		}
 		target.Score = c.Amount
+		target.Waiting = false
 		g.clearHistory()
-		// Editing a score must not invalidate an unrelated race to buzz.
+		// Only invalidate decisions that depend on the adjusted score.
+		switch g.phase {
+		case "eliminate":
+			previous := g.chooser
+			g.refreshFinalists()
+			if g.chooser != previous {
+				g.turn++
+			}
+		case "bid":
+			g.refreshBid(now)
+		case "bet":
+			g.refreshBets(now)
+		}
 	case "chooser":
-		if !g.playing(g.player(c.Player)) {
+		if !g.canPlayRound(g.player(c.Player)) {
 			return errors.New("Выберите игрока")
+		}
+		if g.chooser == c.Player {
+			return nil
 		}
 		g.chooser = c.Player
 		g.clearHistory()
@@ -342,16 +388,13 @@ func (g *Game) Apply(id string, c Command, now time.Time) error {
 		if c.Amount < 1 || c.Amount > 3600 {
 			return errors.New("Укажите длительность от 1 до 3600 секунд")
 		}
-		g.reportPlayback(c.Amount)
+		return g.reportPlayback(c, now)
 	case "falseStart":
 		p.FalseStartUntil = now.UnixMilli() + int64(g.settings.FalseStartTime)*1000
 	case "buzz":
 		// The player pauses here. Save only the unused media time before
 		// the answer replaces the deadline. Each reopening gets fresh thinking time.
-		if q := g.play; q.playback > 0 {
-			q.playbackLocked = true
-			q.playback = max(0, g.deadline.Sub(now)-g.buzzTime())
-		}
+		g.play.interrupt(g.phaseElapsed(now))
 		g.answer(p.ID, now)
 	case "submit":
 		return g.submit(p, c.Text, now)

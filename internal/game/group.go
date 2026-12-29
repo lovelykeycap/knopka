@@ -6,32 +6,65 @@ import (
 	"time"
 )
 
-// Finalists keep their seats through a disconnect. Only Leave removes a seat.
-func (g *Game) betCandidate(p *Player) bool {
-	return g.playing(p) && (p.Online || g.pack.Rounds[g.round].Final)
-}
-
-func (g *Game) hasPositiveScore() bool {
-	return slices.ContainsFunc(g.players, func(p *Player) bool {
-		return g.betCandidate(p) && p.Score > 0
-	})
+func (g *Game) hasEligible() bool {
+	return slices.ContainsFunc(g.players, func(p *Player) bool { return p.Eligible })
 }
 
 // Simultaneous questions collect sealed bets and/or written answers.
 // Keep the roster fixed until judging so a late join cannot delay everyone.
 func (g *Game) startGroup(now time.Time) {
-	if g.play.kind == "stakeAll" {
-		positive := g.hasPositiveScore()
-		for _, p := range g.players {
-			p.Eligible = g.betCandidate(p) && (!positive || p.Score > 0)
-		}
-		g.enter("bet")
+	final := g.pack.Rounds[g.round].Final
+	for _, p := range g.players {
+		p.Eligible = g.canPlayRound(p) && (final || p.Online)
+	}
+	if !g.hasEligible() {
+		g.reveal(now)
 		return
 	}
-	for _, p := range g.players {
-		p.Eligible = g.playing(p) && p.Online
+	if g.play.kind == "stakeAll" {
+		g.enter("bet")
+		if !final {
+			// Finals already have a fixed roster and a score cutoff.
+			for _, p := range g.players {
+				p.betSeat = p.Eligible
+			}
+			g.refreshBets(now)
+		}
+		return
 	}
 	g.read(now)
+}
+
+// Score corrections can change both eligibility and the maximum bet.
+// Retain valid submissions and let affected players place a new bet.
+func (g *Game) refreshBets(now time.Time) {
+	if g.pack.Rounds[g.round].Final {
+		g.refreshFinalists()
+		for _, p := range g.players {
+			p.Eligible = g.canPlayRound(p)
+		}
+	} else {
+		positive := slices.ContainsFunc(g.players, func(p *Player) bool {
+			return p.betSeat && p.Score > 0
+		})
+		for _, p := range g.players {
+			p.Eligible = p.betSeat && (!positive || p.Score > 0)
+		}
+	}
+	for _, p := range g.players {
+		if p.Bet != nil {
+			low, high := g.betRange(p)
+			if !p.Eligible || *p.Bet < low || *p.Bet > high {
+				p.Bet = nil
+			}
+		}
+	}
+	if g.allReady() {
+		if !g.pausedAt.IsZero() {
+			now = g.pausedAt
+		}
+		g.closeBets(now)
+	}
 }
 
 func (g *Game) betRange(p *Player) (int, int) {
@@ -79,7 +112,6 @@ func (g *Game) allReady() bool {
 }
 
 func (g *Game) closeBets(now time.Time) {
-	participants := 0
 	for _, p := range g.players {
 		if !p.Eligible {
 			continue
@@ -89,11 +121,8 @@ func (g *Game) closeBets(now time.Time) {
 			p.Bet = &low
 		}
 		p.Eligible = *p.Bet > 0
-		if p.Eligible {
-			participants++
-		}
 	}
-	if participants == 0 {
+	if !g.hasEligible() {
 		g.reveal(now)
 	} else {
 		g.read(now)
@@ -101,6 +130,18 @@ func (g *Game) closeBets(now time.Time) {
 }
 
 func (g *Game) nextJudge(now time.Time) {
+	if g.play.source.FirstCorrect {
+		for _, id := range g.play.submissions {
+			if p := g.player(id); p != nil && p.Eligible && p.Correct == nil {
+				g.play.active = id
+				g.enter("judge")
+				return
+			}
+		}
+		g.play.active = ""
+		g.reveal(now)
+		return
+	}
 	for _, p := range g.players {
 		if p.Eligible && p.Correct == nil {
 			g.play.active = p.ID

@@ -240,7 +240,7 @@ func checkPublicViews(r table, s game.Snapshot, pos string) {
 		if s.Phase == "reveal" {
 			continue
 		}
-		if len(q.Right) > 0 || len(q.Wrong) > 0 || q.Target != nil || len(q.Answer) > 0 {
+		if len(q.Right) > 0 || len(q.Wrong) > 0 || q.Target != nil || len(q.ExtraTargets) > 0 || len(q.KeyContent) > 0 || len(q.Answer) > 0 {
 			r.t.Fatalf("%s: premature answer for %s", pos, id)
 		}
 		for _, p := range view.Players {

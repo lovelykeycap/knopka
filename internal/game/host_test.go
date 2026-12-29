@@ -162,3 +162,79 @@ func TestSoloCheckBeforeScoring(t *testing.T) {
 	r.do("host", "correct")
 	r.score("host", 100)
 }
+
+func TestOnlyJudgeSeesKeyProvidedAsContent(t *testing.T) {
+	r := room(t, "a")
+	r.enableHost()
+	r.load(round(model.Question{Type: "forAll", Answer: []model.Item{
+		{Type: "text", Text: "Решение", Wait: true}, {Type: "image", MediaID: "key"},
+	}}))
+	r.do("host", "start")
+	r.do("host", "pick")
+	r.do("a", "submit", game.Command{Text: "Ответ"})
+	if r.View("host").Question.KeyContent != nil {
+		t.Fatal("answer visible to playing host")
+	}
+	r.do("host", "close")
+	r.reject("host", game.Command{Action: "back"})
+	if key := r.phase("judge").Question.KeyContent; len(key) != 2 || key[1].MediaID != "key" {
+		t.Fatal("judge missing the answer stored in fragments")
+	}
+	for _, id := range []string{"a", "tv"} {
+		if r.View(id).Question.KeyContent != nil {
+			t.Fatalf("key exposed to %s", id)
+		}
+	}
+}
+
+func TestPrivateHostChecksSurviveBoardReturnPerCell(t *testing.T) {
+	r := room(t, "a")
+	q := model.Question{Price: 100, Right: []string{"Ответ"}}
+	r.load(round(q, q))
+	r.enableHost()
+	r.do("host", "start")
+	for i := range 2 {
+		r.do("host", "pick", game.Command{Question: i})
+		r.hiddenKey("host")
+		r.do("host", "buzz")
+		r.do("host", "retry")
+		r.do("a", "buzz")
+		r.do("host", "check")
+		r.do("host", "back")
+	}
+
+	r.do("host", "pick")
+	r.reject("host", game.Command{Action: "buzz"})
+	r.hiddenKey("a")
+	r.do("a", "buzz")
+	r.do("host", "correct")
+	r.phase("reveal")
+	r.do("host", "undo")
+	r.reject("host", game.Command{Action: "retry"})
+	r.do("host", "back")
+
+	// A public reveal permits a full replay of this cell only.
+	r.do("host", "pick")
+	r.hiddenKey("host")
+	r.do("host", "buzz")
+	r.do("host", "back")
+	r.do("host", "pick", game.Command{Question: 1})
+	r.reject("host", game.Command{Action: "buzz"})
+
+	r.do("host", "reset")
+	r.do("host", "start")
+	r.do("host", "pick", game.Command{Question: 1})
+	r.hiddenKey("host")
+	r.do("host", "buzz")
+}
+
+func TestPrivateHostCheckClosesDirectAnswerOnReplay(t *testing.T) {
+	r := room(t)
+	r.load(round(model.Question{Type: "noRisk", Price: 100, Right: []string{"Ответ"}}))
+	r.do("host", "start")
+	r.do("host", "pick")
+	r.do("host", "check")
+	r.do("host", "back")
+	r.do("host", "pick")
+	r.reject("host", game.Command{Action: "submit", Text: "Ответ"})
+}

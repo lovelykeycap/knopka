@@ -105,6 +105,55 @@ func TestAllPlayersAndTimeout(t *testing.T) {
 	r.phase("reveal")
 }
 
+func TestFirstCorrectFollowsSubmissionOrder(t *testing.T) {
+	r := room(t, "a", "b", "c")
+	r.load(round(model.Question{Type: "forAll", Price: 100, FirstCorrect: true}))
+	r.do("host", "start")
+	r.do("a", "pick")
+	for _, id := range []string{"c", "b", "a"} {
+		r.do(id, "submit", game.Command{Text: id})
+	}
+	if r.phase("judge").Question.Active != "c" {
+		t.Fatal("did not start with the first submitted answer")
+	}
+	r.do("host", "wrong")
+	if r.phase("judge").Question.Active != "b" {
+		t.Fatal("did not advance in submission order")
+	}
+	r.do("host", "correct")
+	r.phase("reveal")
+	r.score("c", -100)
+	r.score("b", 100)
+	r.score("a", 0)
+	r.do("host", "undo")
+	r.do("host", "wrong")
+	r.do("host", "correct")
+	r.score("b", -100)
+	r.score("a", 100)
+}
+
+func TestJudgingDoesNotRevealTheBetThroughTheScore(t *testing.T) {
+	r := room(t, "a", "b")
+	r.load(round(model.Question{Type: "stakeAll", Price: 100}))
+	r.do("host", "start")
+	r.do("a", "pick")
+	for _, id := range []string{"a", "b"} {
+		r.do(id, "bet", game.Command{Amount: 79})
+	}
+	r.reject("host", game.Command{Action: "score", Player: "a", Amount: 10})
+	r.do("host", "close")
+	r.do("host", "wrong")
+	for _, id := range []string{"b", "tv"} {
+		if p := r.player("a", id); p.Score != 0 || p.Bet != nil || p.Correct != nil {
+			t.Fatalf("bet visible to %s before reveal", id)
+		}
+	}
+	r.do("host", "correct")
+	if p := r.player("a", "tv"); p.Score != -79 || p.Bet == nil || *p.Bet != 79 {
+		t.Fatal("bet or score missing after reveal")
+	}
+}
+
 func TestSecretAndGift(t *testing.T) {
 	r := room(t, "a", "b")
 	r.load(round(
@@ -299,6 +348,46 @@ func TestPlayerLeavesWhileGivingSecret(t *testing.T) {
 	r.do("host", "start")
 	r.do("host", "pick")
 	r.Leave("b")
+	r.do("a", "give", game.Command{Player: "a"})
+	r.phase("answer")
+}
+
+func TestSecretRecipientsAfterJoin(t *testing.T) {
+	r := room(t, "a")
+	r.load(round(model.Question{Type: "secret", Price: 100}))
+	r.do("host", "start")
+	r.do("a", "pick")
+	if !r.player("a", "a").Eligible {
+		t.Fatal("only contestant cannot keep the secret")
+	}
+	r.join("b", "player")
+	r.reject("a", game.Command{Action: "give", Player: "a"})
+	r.reject("a", game.Command{Action: "give", Player: "tv"})
+	r.do("a", "give", game.Command{Player: "b"})
+	if r.phase("answer").Question.Active != "b" {
+		t.Fatal("new contestant did not receive the secret")
+	}
+}
+
+func TestSecretRecipientsInFinalKeepDisconnectedSeats(t *testing.T) {
+	r := room(t, "a", "b", "c")
+	final := round(model.Question{Type: "secret", Price: 100})
+	final.Final = true
+	r.load(round(model.Question{}), final)
+	r.do("host", "start")
+	r.do("host", "score", game.Command{Player: "a", Amount: 100})
+	r.do("host", "score", game.Command{Player: "c", Amount: 200})
+	r.SetOnline("c", false)
+	r.do("host", "round")
+	r.phase("give")
+	r.reject("a", game.Command{Action: "give", Player: "a"})
+	r.reject("a", game.Command{Action: "give", Player: "b"})
+	if !r.player("c", "a").Eligible {
+		t.Fatal("disconnected finalist lost their seat")
+	}
+	r.Leave("c")
+	r.join("d", "player")
+	r.reject("a", game.Command{Action: "give", Player: "d"})
 	r.do("a", "give", game.Command{Player: "a"})
 	r.phase("answer")
 }

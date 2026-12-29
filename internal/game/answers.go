@@ -4,6 +4,9 @@ import (
 	"encoding/json"
 	"errors"
 	"math"
+	"math/big"
+	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -42,9 +45,16 @@ func recordAnswer(p *Player, q *model.Question, text string) error {
 		if !ok {
 			return errors.New("Укажите число")
 		}
+		// Compare the decimal values players and judges see. Subtracting
+		// binary floats would put 0.3 outside the range 0.4 ± 0.1.
+		tolerance, ok := decimal(strconv.FormatFloat(q.AnswerDeviation, 'f', -1, 64))
+		if !ok {
+			break
+		}
 		for _, right := range q.Right {
 			if target, ok := decimal(right); ok {
-				matched := number >= target-q.AnswerDeviation && number <= target+q.AnswerDeviation
+				difference := new(big.Rat).Sub(number, target)
+				matched := difference.Abs(difference).Cmp(tolerance) <= 0
 				suggested = &matched
 				if matched {
 					break
@@ -59,11 +69,18 @@ func recordAnswer(p *Player, q *model.Question, text string) error {
 		}
 		point = &model.Point{X: *xy[0], Y: *xy[1]}
 		text = "Отметка на изображении"
-		if t := q.Target; t != nil {
+		if q.Target != nil {
 			// x and y are normalized separately. Measure both in image
 			// heights so the allowed region is circular on a wide image.
-			distance := math.Hypot((point.X-t.X)*t.AspectRatio, point.Y-t.Y)
-			matched := distance <= max(.02, q.AnswerDeviation)+1e-12
+			inside := func(t model.Point) bool {
+				ratio := t.AspectRatio
+				if ratio <= 0 {
+					ratio = 1
+				}
+				distance := math.Hypot((point.X-t.X)*ratio, point.Y-t.Y)
+				return distance <= max(.02, q.AnswerDeviation)+1e-12
+			}
+			matched := inside(*q.Target) || slices.ContainsFunc(q.ExtraTargets, inside)
 			suggested = &matched
 		}
 	}
@@ -80,11 +97,14 @@ func choice(options []model.Option, key string) (model.Option, bool) {
 	return model.Option{}, false
 }
 
-func decimal(text string) (float64, bool) {
+var decimalSyntax = regexp.MustCompile(`^[+-]?([0-9]+(\.[0-9]*)?|\.[0-9]+)$`)
+
+func decimal(text string) (*big.Rat, bool) {
 	text = strings.Replace(strings.TrimSpace(text), ",", ".", 1)
-	if strings.ContainsAny(text, "xXeE_") {
-		return 0, false
+	// Bound imported keys too. SetString alone also accepts fractions,
+	// exponents and non-decimal bases that the input does not offer.
+	if len(text) > 500 || !decimalSyntax.MatchString(text) {
+		return nil, false
 	}
-	n, err := strconv.ParseFloat(text, 64)
-	return n, err == nil && !math.IsNaN(n) && !math.IsInf(n, 0)
+	return new(big.Rat).SetString(text)
 }

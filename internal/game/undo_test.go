@@ -111,3 +111,28 @@ func TestUndoBeforeAndAfterBuzzTimeout(t *testing.T) {
 	r.reject("b", game.Command{Action: "buzz"})
 	r.score("a", -100)
 }
+
+func TestUndoKeepsFalseStartAfterPause(t *testing.T) {
+	r := room(t, "a", "b")
+	r.load(round(model.Question{Content: []model.Item{{Type: "text", Text: "Кто?"}}}))
+	r.do("host", "start")
+	r.do("host", "pick")
+	r.do("a", "falseStart")
+	r.elapse("read")
+	r.do("b", "buzz")
+	r.do("host", "wrong")
+	r.do("host", "pause")
+	r.now = r.now.Add(time.Minute)
+	r.do("host", "resume")
+
+	until := r.player("a", "a").FalseStartUntil
+	r.reject("a", game.Command{Action: "buzz"})
+	r.do("host", "undo")
+	r.do("host", "wrong")
+	if got := r.player("a", "a").FalseStartUntil; got != until {
+		t.Fatalf("undo moved the false start deadline from %d to %d", until, got)
+	}
+	r.reject("a", game.Command{Action: "buzz"})
+	r.now = time.UnixMilli(until)
+	r.do("a", "buzz")
+}

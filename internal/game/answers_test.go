@@ -2,6 +2,7 @@ package game_test
 
 import (
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -109,6 +110,40 @@ func TestPointKeyRequiresItsImageEvenOnEarlyReveal(t *testing.T) {
 	}
 }
 
+func TestAlternatePointIsAcceptedAndKeptPrivate(t *testing.T) {
+	r := room(t, "a", "b")
+	q := model.Question{
+		Price: 100, Type: "forAll", AnswerType: "point", AnswerDeviation: .05,
+		Content:      []model.Item{{Type: "image", MediaID: "map"}},
+		Target:       &model.Point{X: .25, Y: .5, AspectRatio: 2},
+		ExtraTargets: []model.Point{{X: .75, Y: .5, AspectRatio: 2}},
+	}
+	r.load(round(q))
+	r.do("host", "start")
+	r.do("a", "pick")
+	r.elapse("read")
+	r.do("a", "submit", game.Command{Text: "[0.775,0.5]"})
+	r.do("b", "submit", game.Command{Text: "[0.78,0.5]"})
+	for _, id := range []string{"a", "b", "tv"} {
+		if got := r.View(id).Question; got.Target != nil || len(got.ExtraTargets) != 0 {
+			t.Fatalf("coordinates leaked to %s before reveal", id)
+		}
+	}
+	if !slices.Equal(r.phase("judge").Question.ExtraTargets, q.ExtraTargets) {
+		t.Fatal("host lost the alternate target")
+	}
+	for _, id := range []string{"a", "b"} {
+		if p := r.player(id, "host"); p.Suggested == nil || *p.Suggested != (id == "a") {
+			t.Fatalf("wrong result for the alternate target: %+v", p)
+		}
+	}
+	r.do("host", "correct")
+	r.do("host", "wrong")
+	if !slices.Equal(r.View("tv").Question.ExtraTargets, q.ExtraTargets) {
+		t.Fatal("public reveal lost the alternate target")
+	}
+}
+
 func TestSecretOptionsAndDirectAnswerDeadline(t *testing.T) {
 	r := room(t, "a", "b")
 	q := selectQuestion()
@@ -191,7 +226,7 @@ func TestNumberToleranceAndManualRuling(t *testing.T) {
 	r.do("host", "start")
 	r.do("a", "pick")
 	r.do("a", "buzz")
-	for _, bad := range []string{"NaN", "Inf", "0x1p4", "1.2.3", "1,5,6", "десять", "100г"} {
+	for _, bad := range []string{"NaN", "Inf", "0x1p4", "1/2", "1e2", "1_000", "1.2.3", "1,5,6", "десять", "100г"} {
 		r.reject("a", game.Command{Action: "submit", Text: bad})
 	}
 	r.do("a", "submit", game.Command{Text: "8,99"})
@@ -207,6 +242,31 @@ func TestNumberToleranceAndManualRuling(t *testing.T) {
 	r.do("host", "wrong")
 	r.phase("reveal")
 	r.score("b", -50)
+}
+
+func TestExactDecimalAnswers(t *testing.T) {
+	for _, tc := range []struct {
+		key, answer string
+		deviation   float64
+		want        bool
+	}{
+		{"0.4", "0,3", .1, true},
+		{"-0,4", "-.3", .1, true},
+		{"0.4", "0.29999999999999999999", .1, false},
+		{"9007199254740992", "9007199254740993", 0, false},
+		{"010", "+10.", 0, true},
+		{strings.Repeat("9", 500), strings.Repeat("9", 500), 0, true},
+	} {
+		r := room(t, "a")
+		r.load(round(model.Question{AnswerType: "number", Right: []string{tc.key}, AnswerDeviation: tc.deviation}))
+		r.do("host", "start")
+		r.do("a", "pick")
+		r.do("a", "buzz")
+		r.do("a", "submit", game.Command{Text: tc.answer})
+		if p := r.player("a", "host"); p.Suggested == nil || *p.Suggested != tc.want {
+			t.Errorf("%s ± %v, answer %s: expected %v", tc.key, tc.deviation, tc.answer, tc.want)
+		}
+	}
 }
 
 func TestLastFragmentDurationAndForAll(t *testing.T) {

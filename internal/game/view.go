@@ -14,7 +14,7 @@ func (g *Game) View(id string) Snapshot {
 	host := me != nil && me.Role == "host"
 	s := Snapshot{
 		Duration: g.duration.Milliseconds(), ReadingDuration: g.reading.Milliseconds(),
-		Me: id, Turn: g.turn, Phase: g.phase, Actions: g.actions(me),
+		Me: id, Turn: g.turn, Phase: g.phase, PhaseID: g.phaseID, Actions: g.actions(me),
 		Players: make([]Player, 0, len(g.players)), Settings: g.settings,
 		Package: g.info, Solo: g.solo, Chooser: g.chooser,
 		Paused: !g.pausedAt.IsZero(), Round: g.round,
@@ -44,6 +44,13 @@ func (g *Game) View(id string) Snapshot {
 	for _, player := range g.players {
 		p := *player
 		p.Ready = g.ready(player)
+		if g.phase == "eliminate" {
+			p.Eligible = g.canPlayRound(player)
+		}
+		// During judging, even a score delta would give away a sealed bet.
+		if g.phase == "judge" && !host && p.ID != id && p.Bet != nil && p.Correct != nil {
+			p.Score, p.Correct = p.scoreBeforeBet, nil
+		}
 		if p.ID != id && g.phase != "reveal" && !(host && (g.phase == "answer" || g.phase == "judge")) {
 			p.Bet, p.Answer, p.Point = nil, "", nil
 		}
@@ -77,7 +84,7 @@ func (q *play) context() string {
 	for i := q.part - 1; i >= 0; i-- {
 		var lines []string
 		for _, item := range q.content[i] {
-			if item.Type == "text" && (item.Placement == "" || item.Placement == "screen") && item.Text != "" {
+			if item.Type == "text" && !item.Option && (item.Placement == "" || item.Placement == "screen") && item.Text != "" {
 				if i == q.part-1 {
 					return ""
 				}
@@ -111,7 +118,7 @@ func (q *play) withPointImage(items []model.Item) []model.Item {
 func (g *Game) questionView(me *Player, host, canSeeKey bool) *Question {
 	q := g.play
 	v := &Question{
-		Type: q.kind, Theme: q.theme, Price: q.price,
+		ID: q.id, Type: q.kind, Theme: q.theme, Price: q.price,
 		Active: q.active, Leader: q.leader, AllIn: q.allIn,
 		Part: q.part, Parts: len(q.content),
 	}
@@ -132,11 +139,15 @@ func (g *Game) questionView(me *Player, host, canSeeKey bool) *Question {
 			v.Right = nil
 			if v.AnswerType == "point" {
 				v.Target = q.source.Target
+				v.ExtraTargets = q.source.ExtraTargets
 			}
 		}
 	}
 	if host && canSeeKey {
 		v.ShowmanComments = q.source.ShowmanComments
+		if (g.phase == "answer" || g.phase == "judge") && len(v.Right) == 0 && v.Target == nil {
+			v.KeyContent = q.source.Answer
+		}
 	}
 	switch g.phase {
 	case "reveal":
@@ -159,6 +170,7 @@ func (g *Game) questionView(me *Player, host, canSeeKey bool) *Question {
 			v.Step = 1
 		}
 	}
+	q.addMediaTiming(v, g.phase)
 	return v
 }
 
@@ -170,7 +182,9 @@ func (g *Game) actions(p *Player) []string {
 	}
 	host := p.Role == "host"
 	if host && g.pausedAt.IsZero() {
-		if g.selection != nil {
+		// During private judging a playing host already knows the answers
+		// and bets. Only allow replay once the result is public.
+		if g.selection != nil && !(g.phase == "judge" && g.playing(p)) {
 			a = append(a, "back")
 		}
 		if g.ruling != nil {
@@ -192,16 +206,22 @@ func (g *Game) actions(p *Player) []string {
 		}
 		return a
 	}
+	q := g.play
+	// Once the question has been shown, keep its agreed stakes intact until reveal.
+	lockedStake := q != nil && (q.kind == "stake" || q.kind == "stakeAll") &&
+		g.phase != "bet" && g.phase != "bid" && g.phase != "reveal"
+	if host && !lockedStake {
+		a = append(a, "score")
+	}
 	if !g.pausedAt.IsZero() {
 		if host {
-			a = append(a, "resume", "score", "finish", "reset")
+			a = append(a, "resume", "finish", "reset")
 		}
 		return a
 	}
 
-	q := g.play
 	if host {
-		a = append(a, "pause", "score", "finish", "reset")
+		a = append(a, "pause", "finish", "reset")
 		if g.round+1 < len(g.pack.Rounds) {
 			a = append(a, "round")
 		}
@@ -258,7 +278,7 @@ func (g *Game) actions(p *Player) []string {
 			}
 		}
 	case "read":
-		if g.settings.FalseStarts != "off" && q.buzzIn() && g.playing(p) && !p.Tried && p.FalseStartUntil == 0 {
+		if g.settings.FalseStarts != "off" && q.buzzIn() && p.Eligible && !p.Tried && p.FalseStartUntil == 0 {
 			a = append(a, "falseStart")
 		}
 		if host {
@@ -269,7 +289,7 @@ func (g *Game) actions(p *Player) []string {
 			}
 		}
 	case "buzz":
-		if g.playing(p) && !p.Tried && p.FalseStartUntil == 0 {
+		if p.Eligible && !p.Tried && p.FalseStartUntil == 0 {
 			a = append(a, "buzz")
 		}
 	case "answer", "judge":

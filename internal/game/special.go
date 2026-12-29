@@ -8,16 +8,20 @@ import (
 
 func (g *Game) recipients() {
 	canKeep := g.play.source.Self || !slices.ContainsFunc(g.players, func(p *Player) bool {
-		return g.playing(p) && p.ID != g.chooser
+		return g.canPlayRound(p) && p.ID != g.chooser
 	})
 	for _, p := range g.players {
-		p.Eligible = g.playing(p) && (p.ID != g.chooser || canKeep)
+		p.Eligible = g.canPlayRound(p) && (p.ID != g.chooser || canKeep)
 	}
 }
 
-// A secret with no explicit price permits just the two round extremes.
+// An explicit zero range offers the two round extremes.
 func (g *Game) secretRange() (int, int, int) {
 	src := g.play.source
+	if src.UseNominal {
+		price := min(src.Price, scoreLimit)
+		return price, price, 1
+	}
 	low, high := min(max(src.Min, 0), scoreLimit), min(max(src.Max, 0), scoreLimit)
 	if low == 0 && high == 0 {
 		for _, t := range g.board {
@@ -72,15 +76,22 @@ func (g *Game) choosePrice(price int, now time.Time) error {
 // whereas passing permanently removes the bidder from the current question.
 func (g *Game) startBid(now time.Time) {
 	q := g.play
-	if !g.playing(g.player(g.chooser)) {
-		g.reveal(now)
-		return
-	}
-	q.bidders = append(q.bidders, g.chooser)
+	// Fix the seats when the question opens. Only the opener can bid
+	// face value when their score is lower.
 	for _, p := range g.players {
-		if g.playing(p) && p.Online && p.ID != g.chooser && p.Score >= q.price {
-			q.bidders = append(q.bidders, p.ID)
+		if !g.playing(p) || !p.Online && !g.pack.Rounds[g.round].Final {
+			continue
 		}
+		if p.ID == g.chooser {
+			q.bidOrder = slices.Insert(q.bidOrder, 0, p.ID)
+		} else {
+			q.bidOrder = append(q.bidOrder, p.ID)
+		}
+	}
+	// When the host picked for a disconnected chooser, another player
+	// must still be able to open the auction even at the start of a game.
+	if len(q.bidOrder) > 0 {
+		q.bidOpener = q.bidOrder[0]
 	}
 	g.advanceBid(now)
 }
@@ -109,28 +120,84 @@ func (g *Game) bid(c Command, now time.Time) error {
 			return errors.New("Ставка вне доступного диапазона")
 		}
 		if q.leader != "" {
-			q.bidders = append(q.bidders, q.leader)
+			q.bidOrder = append(q.bidOrder, q.leader)
 		}
 		q.leader, q.price, q.allIn = q.active, c.Amount, c.Action == "allIn"
 	}
-	q.bidders = q.bidders[1:]
-	g.advanceBid(now)
+	g.removeBidder(q.active, now)
 	return nil
+}
+
+func (g *Game) removeBidder(id string, now time.Time) {
+	q := g.play
+	match := func(v string) bool { return v == id }
+	q.bidOrder = slices.DeleteFunc(q.bidOrder, match)
+	if id != q.active && id != q.leader {
+		// A waiting player left. The active player's pending bid is still valid.
+		q.bidders = slices.DeleteFunc(q.bidders, match)
+		return
+	}
+	g.advanceBid(now)
+}
+
+func (g *Game) validBid(p *Player) bool {
+	if !g.canPlayRound(p) {
+		return false
+	}
+	q := g.play
+	if q.allIn {
+		return p.Score == q.price
+	}
+	return p.Score >= q.price || p.ID == q.bidOpener && q.price == min(q.source.Price, scoreLimit)
+}
+
+// A correction can change both who can bid and the amount of an all-in.
+// Never silently change a committed bid or accept a tap for the old balance.
+func (g *Game) refreshBid(now time.Time) {
+	if !g.pausedAt.IsZero() {
+		now = g.pausedAt
+	}
+	if g.pack.Rounds[g.round].Final {
+		g.refreshFinalists()
+		g.play.bidOpener = g.chooser
+	}
+	g.advanceBid(now)
 }
 
 func (g *Game) advanceBid(now time.Time) {
 	q := g.play
-	for len(q.bidders) > 0 {
-		p := g.player(q.bidders[0])
-		if p != nil && (q.leader == "" || p.Score > q.price) {
-			q.active = p.ID
-			g.enter("bid")
-			return
+	if q.leader != "" {
+		p := g.player(q.leader)
+		if !g.validBid(p) {
+			if p != nil {
+				q.bidOrder = slices.Insert(q.bidOrder, 0, p.ID)
+			}
+			q.leader, q.price, q.allIn = "", min(q.source.Price, scoreLimit), false
 		}
-		q.bidders = q.bidders[1:]
 	}
 
+	q.bidders = q.bidders[:0]
+	for _, id := range q.bidOrder {
+		p := g.player(id)
+		if !g.canPlayRound(p) {
+			continue
+		}
+		canBid := p.Score > q.price
+		if q.leader == "" {
+			canBid = id == q.bidOpener || p.Score >= q.price
+		}
+		if canBid {
+			q.bidders = append(q.bidders, id)
+		}
+	}
+	if len(q.bidders) > 0 {
+		q.active = q.bidders[0]
+		g.enter("bid")
+		return
+	}
+	q.bidOrder = nil
 	if q.leader == "" {
+		q.active = ""
 		g.reveal(now)
 		return
 	}

@@ -6,14 +6,17 @@ import "quizlan/internal/model"
 
 // All game commands carry the latest visible turn. Other fields depend on Action.
 type Command struct {
-	Action   string    `json:"action"`
-	Turn     uint64    `json:"turn"`
-	Theme    int       `json:"theme,omitempty"`    // pick, eliminate (zero-based)
-	Question int       `json:"question,omitempty"` // pick (zero-based within theme)
-	Player   string    `json:"player,omitempty"`   // give, chooser, score
-	Amount   int       `json:"amount,omitempty"`   // bid, bet, price, score (absolute), playback (seconds)
-	Text     string    `json:"text,omitempty"`     // submit
-	Settings *Settings `json:"settings,omitempty"` // settings
+	Track         string    `json:"track,omitempty"`    // playback: media ID on this screen
+	Position      int       `json:"position,omitempty"` // playback: position in milliseconds
+	Action        string    `json:"action"`
+	Turn          uint64    `json:"turn"`
+	Theme         int       `json:"theme,omitempty"`         // pick, eliminate (zero-based)
+	Question      int       `json:"question,omitempty"`      // pick (zero-based within theme)
+	Player        string    `json:"player,omitempty"`        // give, chooser, score
+	Amount        int       `json:"amount,omitempty"`        // bid, bet, price, score (absolute), playback (seconds)
+	ExpectedScore *int      `json:"expectedScore,omitempty"` // Reject edits based on an outdated score.
+	Text          string    `json:"text,omitempty"`          // submit
+	Settings      *Settings `json:"settings,omitempty"`      // settings
 }
 
 type Settings struct {
@@ -29,10 +32,12 @@ type Settings struct {
 }
 
 type Snapshot struct {
-	Duration        int64        `json:"duration"`        // Current timer length, milliseconds
-	ReadingDuration int64        `json:"readingDuration"` // Text animation length, milliseconds
-	Me              string       `json:"me"`              // ID from Players
+	BasicVideo      bool         `json:"basicVideo,omitempty"` // The room includes a device without AV1/Opus playback.
+	Duration        int64        `json:"duration"`             // Current timer length, milliseconds
+	ReadingDuration int64        `json:"readingDuration"`      // Text animation length, milliseconds
+	Me              string       `json:"me"`                   // ID from Players
 	Turn            uint64       `json:"turn"`
+	PhaseID         uint64       `json:"phaseId"` // Stable while this phase is paused or resumed.
 	Phase           string       `json:"phase"`   // lobby board eliminate give price bid bet read buzz answer write judge reveal finished
 	Actions         []string     `json:"actions"` // Only currently available commands, see below.
 	Players         []Player     `json:"players"` // Includes host and spectators.
@@ -68,11 +73,16 @@ type PackageInfo struct {
 }
 
 type Player struct {
+	scoreBeforeBet  int
+	Finalist        bool `json:"-"`
+	finalSeat       bool
+	betSeat         bool
 	FalseStartUntil int64        `json:"falseStartUntil,omitempty"`
 	ID              string       `json:"id"`
 	Name            string       `json:"name"`
 	Role            string       `json:"role"` // host player spectator
 	Online          bool         `json:"online"`
+	Waiting         bool         `json:"waiting,omitempty"` // Joined too late to play the current question.
 	Score           int          `json:"score"`
 	Tried           bool         `json:"tried"`            // Already attempted a buzz-in answer.
 	Ready           bool         `json:"ready"`            // Bet or answer submitted this phase.
@@ -97,29 +107,34 @@ type Cell struct {
 }
 
 type Question struct {
-	Type            string         `json:"type"`
-	Theme           string         `json:"theme"`
-	Price           int            `json:"price"`
-	Active          string         `json:"active"`          // Player choosing price, bidding, answering or being judged.
-	Leader          string         `json:"leader"`          // Current highest bidder.
-	AllIn           bool           `json:"allIn,omitempty"` // Only a higher all-in can beat the current bid.
-	Min             int            `json:"min"`             // Allowed range for bid, bet or price.
-	Max             int            `json:"max"`
-	Step            int            `json:"step"`
-	Part            int            `json:"part"` // 1-based visible fragment.
-	Parts           int            `json:"parts"`
-	Content         []model.Item   `json:"content,omitempty"`
-	Context         string         `json:"context,omitempty"`
-	AnswerType      string         `json:"answerType,omitempty"`
-	AnswerDuration  int            `json:"answerDuration,omitempty"`
-	AnswerDeviation float64        `json:"answerDeviation,omitempty"`
-	AnswerOptions   []model.Option `json:"answerOptions,omitempty"`
-	Target          *model.Point   `json:"target,omitempty"` // Gated by the same permissions as Right.
-	Answer          []model.Item   `json:"answer,omitempty"` // After reveal only.
-	Right           []string       `json:"right,omitempty"`  // A playing host must check before seeing this.
-	Wrong           []string       `json:"wrong,omitempty"`
-	Comments        string         `json:"comments,omitempty"`
-	ShowmanComments string         `json:"showmanComments,omitempty"` // Host only.
+	MediaElapsed    int64            `json:"mediaElapsed,omitempty"` // Media time before this phase, excluding pauses and spoken answers.
+	MediaStarts     map[string]int64 `json:"mediaStarts,omitempty"`  // Start offset per ready recording, milliseconds.
+	ID              uint64           `json:"id"`
+	Type            string           `json:"type"`
+	Theme           string           `json:"theme"`
+	Price           int              `json:"price"`
+	Active          string           `json:"active"`          // Player choosing price, bidding, answering or being judged.
+	Leader          string           `json:"leader"`          // Current highest bidder.
+	AllIn           bool             `json:"allIn,omitempty"` // Only a higher all-in can beat the current bid.
+	Min             int              `json:"min"`             // Allowed range for bid, bet or price.
+	Max             int              `json:"max"`
+	Step            int              `json:"step"`
+	Part            int              `json:"part"` // 1-based visible fragment.
+	Parts           int              `json:"parts"`
+	Content         []model.Item     `json:"content,omitempty"`
+	Context         string           `json:"context,omitempty"`
+	AnswerType      string           `json:"answerType,omitempty"`
+	AnswerDuration  int              `json:"answerDuration,omitempty"`
+	AnswerDeviation float64          `json:"answerDeviation,omitempty"`
+	AnswerOptions   []model.Option   `json:"answerOptions,omitempty"`
+	Target          *model.Point     `json:"target,omitempty"` // Gated by the same permissions as Right.
+	ExtraTargets    []model.Point    `json:"extraTargets,omitempty"`
+	KeyContent      []model.Item     `json:"keyContent,omitempty"` // Host only, when the key is a media fragment.
+	Answer          []model.Item     `json:"answer,omitempty"`     // After reveal only.
+	Right           []string         `json:"right,omitempty"`      // A playing host must check before seeing this.
+	Wrong           []string         `json:"wrong,omitempty"`
+	Comments        string           `json:"comments,omitempty"`
+	ShowmanComments string           `json:"showmanComments,omitempty"` // Host only.
 }
 
 // Host actions: start, settings, reset (return to lobby), finish, round

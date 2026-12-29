@@ -59,8 +59,10 @@ func (g *Game) restore(c *checkpoint, now time.Time) {
 	for _, p := range g.players {
 		if prior, ok := c.players[p.ID]; ok {
 			prior.Online = p.Online
-			if prior.FalseStartUntil <= now.UnixMilli() {
-				prior.FalseStartUntil = 0
+			if c == g.ruling {
+				// The buzzer lock runs independently of a ruling. Its live
+				// deadline already accounts for elapsed time and pauses.
+				prior.FalseStartUntil = p.FalseStartUntil
 			}
 			*p = prior
 		}

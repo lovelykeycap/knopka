@@ -9,12 +9,18 @@ import (
 func (g *Game) clearPlay() {
 	g.play = nil
 	for _, p := range g.players {
-		*p = Player{ID: p.ID, Name: p.Name, Role: p.Role, Online: p.Online, Score: p.Score}
+		*p = Player{
+			ID: p.ID, Name: p.Name, Role: p.Role, Online: p.Online, Score: p.Score,
+			finalSeat: p.finalSeat, Finalist: p.Finalist, Waiting: p.Waiting,
+		}
 	}
 }
 
 func (g *Game) finish() {
 	g.clearPlay()
+	for _, p := range g.players {
+		p.finalSeat, p.Finalist = false, false
+	}
 	g.chooser, g.board = "", nil
 	g.pausedAt = time.Time{}
 	g.enter("finished")
@@ -25,15 +31,33 @@ func (g *Game) reset() {
 	g.round, g.solo = 0, false
 	for _, p := range g.players {
 		p.Score = 0
+		p.Waiting = false
 	}
 	g.phase = "lobby"
 }
 
+// A disconnect never costs a finalist their seat. Players joining after the
+// round started cannot qualify, even if nobody had a positive score.
+func (g *Game) canPlayRound(p *Player) bool {
+	return g.playing(p) && (g.board == nil || !g.pack.Rounds[g.round].Final || p.Finalist)
+}
+
+func (g *Game) refreshFinalists() {
+	positive := slices.ContainsFunc(g.players, func(p *Player) bool {
+		return p.finalSeat && p.Score > 0
+	})
+	for _, p := range g.players {
+		p.Finalist = p.finalSeat && (!positive || p.Score > 0)
+	}
+	if !g.canPlayRound(g.player(g.chooser)) {
+		g.chooser = g.firstPlayer()
+	}
+}
+
 func (g *Game) firstPlayer() string {
 	var first *Player
-	finalistsOnly := g.pack.Rounds[g.round].Final && g.hasPositiveScore()
 	for _, p := range g.players {
-		if !g.playing(p) || finalistsOnly && p.Score <= 0 {
+		if !g.canPlayRound(p) {
 			continue
 		}
 		if first == nil || p.Online && !first.Online || p.Online == first.Online && p.Score < first.Score {
@@ -55,7 +79,7 @@ func (g *Game) startRound(index int, now time.Time) {
 		for j, t := range r.Themes {
 			row := Theme{Name: t.Name, Comments: t.Comments, Cells: make([]Cell, len(t.Questions)), Eliminated: true}
 			for k, q := range t.Questions {
-				row.Cells[k] = Cell{Price: q.Price}
+				row.Cells[k] = Cell{Price: min(q.Price, scoreLimit)}
 				if q.Price >= 0 {
 					row.Eliminated = false
 				}
@@ -65,13 +89,23 @@ func (g *Game) startRound(index int, now time.Time) {
 		if g.themeCount() == 0 {
 			continue
 		}
-		g.chooser = g.firstPlayer()
-		if r.Final && g.themeCount() > 1 {
-			g.enter("eliminate")
-		} else if r.Final {
-			g.pickFinal(now)
-		} else {
+		for _, p := range g.players {
+			p.finalSeat, p.Finalist = r.Final && g.playing(p), false
+			if !r.Final {
+				p.Waiting = false
+			}
+		}
+		if !r.Final {
+			g.chooser = g.firstPlayer()
 			g.enter("board")
+			return
+		}
+		g.chooser = ""
+		g.refreshFinalists()
+		if g.themeCount() > 1 {
+			g.enter("eliminate")
+		} else {
+			g.pickFinal(now)
 		}
 		return
 	}
@@ -110,10 +144,9 @@ func (g *Game) eliminate(theme int, now time.Time) error {
 
 	// Alternate between players still at the table, preserving the seating order.
 	i := slices.IndexFunc(g.players, func(p *Player) bool { return p.ID == g.chooser })
-	finalistsOnly := g.hasPositiveScore()
 	for n := 1; n <= len(g.players); n++ {
 		next := g.players[(i+n)%len(g.players)]
-		if next.Online && g.playing(next) && (!finalistsOnly || next.Score > 0) {
+		if next.Online && g.canPlayRound(next) {
 			g.chooser = next.ID
 			break
 		}
@@ -143,14 +176,20 @@ func (g *Game) afterReveal(now time.Time) {
 	g.clearPlay()
 	for i, t := range g.board {
 		for j := range t.Cells {
-			if g.available(i, j) {
-				if g.pack.Rounds[g.round].Final {
-					g.pick(i, j, now)
-				} else {
-					g.enter("board")
-				}
+			if !g.available(i, j) {
+				continue
+			}
+			if !g.pack.Rounds[g.round].Final {
+				g.enter("board")
 				return
 			}
+			// Later questions cannot bring back an eliminated player.
+			for _, p := range g.players {
+				p.finalSeat = p.Finalist
+			}
+			g.refreshFinalists()
+			g.pick(i, j, now)
+			return
 		}
 	}
 	g.startRound(g.round+1, now)

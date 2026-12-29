@@ -12,17 +12,19 @@ import (
 const scoreLimit = 999_999_999
 
 type play struct {
-	allIn            bool
-	checked          bool
-	revealed         bool          // The key was public before the host undid a ruling.
-	playback         time.Duration // Longest reported track, then its unplayed remainder.
-	playbackLocked   bool          // The track was interrupted or finished during reading.
-	playbackElapsed  time.Duration // Media time shared with the last text fragment.
+	submissions []string // Arrival order for firstCorrect questions.
+	id          uint64
+	allIn       bool
+	checked     bool
+	revealed    bool // The key was public before the host undid a ruling.
+	mediaClock
 	source           *model.Question
 	kind, theme      string
 	price            int
 	active, leader   string
-	bidders          []string
+	bidOpener        string
+	bidOrder         []string // Waiting seats, including those unable to meet the current price.
+	bidders          []string // Subset that can bid now.
 	content, answers [][]model.Item
 	part, answerPart int
 }
@@ -51,7 +53,7 @@ func fragments(items []model.Item) [][]model.Item {
 func (g *Game) pick(theme, question int, now time.Time) {
 	if g.phase != "eliminate" {
 		g.clearHistory()
-		if g.phase == "board" {
+		if g.phase == "board" && !g.pack.Rounds[g.round].Final {
 			g.selection = g.save(now)
 		}
 	}
@@ -60,7 +62,7 @@ func (g *Game) pick(theme, question int, now time.Time) {
 	t := &r.Themes[theme]
 	src := &t.Questions[question]
 	q := &play{
-		source: src, kind: src.Type, theme: t.Name, price: min(src.Price, scoreLimit),
+		id: g.turn + 1, source: src, kind: src.Type, theme: t.Name, price: min(src.Price, scoreLimit),
 		content: fragments(src.Content), answers: fragments(src.Answer),
 	}
 	if q.kind == "" {
@@ -68,17 +70,30 @@ func (g *Game) pick(theme, question int, now time.Time) {
 	}
 	if r.Final && q.kind == "simple" {
 		q.kind = "stakeAll"
+	} else if q.kind == "withButton" {
+		q.kind = "simple"
 	}
 	if src.Theme != "" {
 		q.theme = src.Theme
 	}
 	g.play = q
+	q.checked = g.checkedKeys[src]
 	for _, p := range g.players {
-		p.Eligible = g.playing(p)
+		p.Eligible = g.canPlayRound(p)
+		if p.Eligible {
+			p.Waiting = false
+		}
+		if q.checked && p.Role == "host" && q.buzzIn() {
+			p.Tried = true
+		}
 	}
 	switch q.kind {
 	case "secret", "secretPublicPrice", "secretNoQuestion":
 		g.recipients()
+		if r.Final && !g.hasEligible() {
+			g.reveal(now)
+			return
+		}
 		g.enter("give")
 	case "stake":
 		g.startBid(now)
@@ -122,28 +137,35 @@ func (g *Game) canReportPlayback() bool {
 	if g.awaitMedia {
 		return true
 	}
-	if !g.settings.AutoOpen || g.deadline.IsZero() || q.playbackLocked || len(q.content) == 0 {
+	if !g.settings.AutoOpen || g.deadline.IsZero() || q.playbackLocked || len(q.starts) == 0 {
 		return false
 	}
 	if g.phase == "answer" && q.buzzIn() {
 		return false
 	}
 	switch g.phase {
-	case "buzz", "answer", "write":
-		return slices.ContainsFunc(q.content[len(q.content)-1], recording)
+	case "read", "buzz", "answer", "write":
+		return true
 	}
 	return false
 }
 
 func (g *Game) open(now time.Time) {
 	q := g.play
-	if g.phase == "read" && g.settings.FalseStarts == "text" && !g.deadline.IsZero() {
-		q.playbackElapsed = min(g.duration, max(0, g.duration-g.deadline.Sub(now)))
+	if g.phase == "read" {
+		q.elapsed = g.phaseElapsed(now)
+		if q.buzzIn() {
+			q.playback = q.allowance(g.buzzTime())
+		}
 	}
 	switch {
 	case q.buzzIn():
 		g.openBuzz(now)
 	case q.kind == "stakeAll" || q.kind == "forAll":
+		if !g.hasEligible() {
+			g.reveal(now)
+			return
+		}
 		g.enter("write")
 		g.timer(now, q.duration(g.settings.WriteTime))
 	case g.playing(g.player(q.active)):
@@ -155,8 +177,12 @@ func (g *Game) open(now time.Time) {
 
 func (g *Game) openBuzz(now time.Time) {
 	g.play.active = ""
-	if g.play.revealed || !slices.ContainsFunc(g.players, func(p *Player) bool { return g.playing(p) && !p.Tried }) {
+	if g.play.revealed || !slices.ContainsFunc(g.players, func(p *Player) bool { return p.Eligible && !p.Tried }) {
 		g.reveal(now)
+		return
+	}
+	// A player left an open race. Keep the remaining players' turn and timer.
+	if g.phase == "buzz" {
 		return
 	}
 	g.enter("buzz")
@@ -175,6 +201,9 @@ func (g *Game) submit(p *Player, text string, now time.Time) error {
 	if err := recordAnswer(p, g.play.source, text); err != nil {
 		return err
 	}
+	if g.phase == "write" && g.play.source.FirstCorrect {
+		g.play.submissions = append(g.play.submissions, p.ID)
+	}
 	if g.phase == "answer" {
 		g.enter("answer")
 	} else if g.allReady() {
@@ -186,6 +215,10 @@ func (g *Game) submit(p *Player, text string, now time.Time) error {
 // Checking a key costs the host their attempt. A simultaneous text submission
 // from another player stays valid because the answering turn does not change.
 func (g *Game) check(host *Player) {
+	if g.checkedKeys == nil {
+		g.checkedKeys = make(map[*model.Question]bool)
+	}
+	g.checkedKeys[g.play.source] = true
 	g.play.checked = true
 	if !g.play.buzzIn() {
 		return
@@ -205,6 +238,7 @@ func (g *Game) judge(correct bool, now time.Time) {
 	p := g.player(q.active)
 	amount := q.price
 	if p.Bet != nil {
+		p.scoreBeforeBet = p.Score
 		amount = *p.Bet
 	}
 	p.Correct = &correct
@@ -218,6 +252,8 @@ func (g *Game) judge(correct bool, now time.Time) {
 	}
 
 	switch {
+	case g.phase == "judge" && correct && q.source.FirstCorrect:
+		g.reveal(now)
 	case g.phase == "judge":
 		g.nextJudge(now)
 	case correct:
@@ -232,6 +268,9 @@ func (g *Game) judge(correct bool, now time.Time) {
 }
 
 func (g *Game) reveal(now time.Time) {
+	// Once everyone has seen the key, a full board replay treats all players alike.
+	delete(g.checkedKeys, g.play.source)
+
 	// Undo may outlive this question on the board. Preserve the ruling for
 	// correction, but never restore an opportunity to answer a known key.
 	if c := g.ruling; c != nil && c.play.source == g.play.source {

@@ -257,3 +257,51 @@ func TestLeaveDuringQuestion(t *testing.T) {
 	r.Leave("b")
 	r.phase("reveal")
 }
+
+func TestNoopAndStaleEditsPreserveHistory(t *testing.T) {
+	r := room(t, "a", "b")
+	r.load(round(model.Question{Price: 100}, model.Question{Price: 200}))
+	r.do("host", "start")
+	r.do("a", "pick")
+	r.do("a", "buzz")
+	r.do("host", "correct")
+	r.do("host", "next")
+	s := r.phase("board")
+	old := 0
+	r.reject("host", game.Command{Action: "score", Player: "a", Amount: 25, ExpectedScore: &old})
+	r.do("host", "score", game.Command{Player: "a", Amount: 100})
+	r.do("host", "settings", game.Command{Settings: &s.Settings})
+	r.do("host", "chooser", game.Command{Player: s.Chooser})
+	if got := r.phase("board"); got.Turn != s.Turn || !slices.Contains(got.Actions, "back") || !slices.Contains(got.Actions, "undo") {
+		t.Fatal("unchanged settings or score invalidated the previous ruling")
+	}
+	r.do("host", "undo")
+	r.score("a", 0)
+}
+
+func TestWaitingSeatCannotWinFinishedGame(t *testing.T) {
+	r := room(t, "a")
+	r.load(round(model.Question{Price: 100}))
+	r.do("host", "start")
+	r.do("a", "pick")
+	r.do("a", "buzz")
+	r.do("host", "wrong")
+	r.join("b", "player")
+	r.do("host", "next")
+	r.phase("finished")
+	if !r.player("b", "host").Waiting {
+		t.Fatal("late seat counted in the results")
+	}
+	if err := r.Join("c", "c", "player"); err == nil {
+		t.Fatal("player joined a finished game")
+	}
+	r.join("d", "spectator")
+	r.do("host", "undo")
+	r.do("host", "correct")
+	r.score("a", 100)
+	r.do("host", "next")
+	r.do("host", "reset")
+	if r.player("b", "host").Waiting {
+		t.Fatal("new game still waiting")
+	}
+}
