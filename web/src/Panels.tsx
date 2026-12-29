@@ -13,7 +13,9 @@ import {
 } from 'lucide-react'
 import { Avatar, score, Warnings, PackTitle } from './ui'
 import { preview, request } from './network'
-import { identify, type Chat, type Player, type Preview, type Send, type Session, type State } from './types'
+import { identify, type Chat, type Player, type Preview, type RoomProps, type Session } from './types'
+
+type PanelProps = Pick<RoomProps, 'state' | 'send' | 'connected'>
 
 export function Invite({ code }: { code: string }) {
   const [urls, setUrls] = useState<string[]>([])
@@ -82,7 +84,7 @@ export function Invite({ code }: { code: string }) {
   )
 }
 
-export function Preferences({ state, send, close }: { state: State; send: Send; close: () => void }) {
+export function Preferences({ state, send, connected, close }: PanelProps & { close: () => void }) {
   const [s, set] = useState(state.settings)
   const edit = identify(state).can('settings')
   return (
@@ -197,7 +199,9 @@ export function Preferences({ state, send, close }: { state: State; send: Send; 
         ))}
       </div>
       {edit ? (
-        <button className="primary">Сохранить</button>
+        <button className="primary" disabled={!connected}>
+          Сохранить
+        </button>
       ) : (
         <p>Ведущий может менять правила в комнате ожидания и на табло между вопросами.</p>
       )}
@@ -205,13 +209,25 @@ export function Preferences({ state, send, close }: { state: State; send: Send; 
   )
 }
 
-export function ChatPanel({ chat, send }: { chat: Chat[]; send: Send }) {
+export function ChatPanel({
+  chat,
+  me,
+  send,
+  connected,
+}: Pick<PanelProps, 'send' | 'connected'> & { chat: Chat[]; me: string }) {
   const [text, set] = useState('')
+  const pending = useRef<{ text: string; after: number } | null>(null)
   const list = useRef<HTMLDivElement>(null)
   useEffect(() => {
     const el = list.current!
     el.scrollTop = el.scrollHeight
-  }, [chat])
+    // Keep the draft until the server echoes it, including after a reconnect.
+    const sent = pending.current
+    if (sent && chat.some((m) => m.id === me && m.at > sent.after && m.text === sent.text)) {
+      pending.current = null
+      set('')
+    }
+  }, [chat, me])
   return (
     <>
       <div ref={list} className="messages" role="log">
@@ -228,9 +244,9 @@ export function ChatPanel({ chat, send }: { chat: Chat[]; send: Send }) {
         className="row"
         onSubmit={(e) => {
           e.preventDefault()
-          if (text.trim()) {
+          if (connected && text.trim()) {
+            pending.current = { text: text.trim(), after: chat.at(-1)?.at ?? 0 }
             send('chat', { text })
-            set('')
           }
         }}
       >
@@ -239,9 +255,12 @@ export function ChatPanel({ chat, send }: { chat: Chat[]; send: Send }) {
           maxLength={500}
           placeholder="Сообщение"
           value={text}
-          onChange={(e) => set(e.target.value)}
+          onChange={(e) => {
+            pending.current = null
+            set(e.target.value)
+          }}
         />
-        <button className="primary square" aria-label="Отправить" disabled={!text.trim()}>
+        <button className="primary square" aria-label="Отправить" disabled={!connected || !text.trim()}>
           <SendHorizontal />
         </button>
       </form>
@@ -249,20 +268,23 @@ export function ChatPanel({ chat, send }: { chat: Chat[]; send: Send }) {
   )
 }
 
-export function Participants({ state, send }: { state: State; send: Send }) {
+export function Participants({ state, send, connected }: PanelProps) {
   const { me, can, host, contestants } = identify(state)
   const [edit, setEdit] = useState<string>()
   const [removing, remove] = useState(false)
   function manage(player: Player) {
     const { id, role } = player
+    const contestant = contestants.includes(player)
     return (
       <div className="manage">
-        {can('score') && contestants.includes(player) && (
+        {can('score') && contestant && (
           <form
+            key={player.score}
             className="row"
             onSubmit={(e) => {
               e.preventDefault()
-              send('score', { player: id, amount: Number(new FormData(e.currentTarget).get('points')) })
+              const amount = Number(new FormData(e.currentTarget).get('points'))
+              send('score', { player: id, amount, expectedScore: player.score })
               setEdit(undefined)
             }}
           >
@@ -276,14 +298,15 @@ export function Participants({ state, send }: { state: State; send: Send }) {
               max={999999999}
               defaultValue={player.score}
             />
-            <button className="primary square" aria-label="Изменить счёт">
+            <button className="primary square" aria-label="Изменить счёт" disabled={!connected}>
               <Check />
             </button>
           </form>
         )}
-        {can('chooser') && contestants.includes(player) && (
+        {can('chooser') && contestant && (state.phase !== 'eliminate' || player.eligible) && (
           <button
             className="plain"
+            disabled={!connected}
             onClick={() => {
               send('chooser', { player: id })
               setEdit(undefined)
@@ -295,6 +318,7 @@ export function Participants({ state, send }: { state: State; send: Send }) {
         {role !== 'host' && (
           <button
             className="plain danger-text"
+            disabled={!connected}
             onClick={() => {
               if (removing) {
                 send('kick', { player: id })

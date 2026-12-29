@@ -34,15 +34,6 @@ export function preview(
   return xhr
 }
 
-export function saved(code: string, display = false): Session | null {
-  try {
-    const data = JSON.parse(localStorage.getItem((display ? 'display:' : 'room:') + code) || 'null')
-    return data?.code === code && data.token ? data : null
-  } catch {
-    return null
-  }
-}
-
 export function useConnection(
   session: Session,
   exit: (error?: string) => void,
@@ -82,6 +73,10 @@ export function useConnection(
     let received = Date.now()
     const dial = () => {
       if (stopped) return
+      // A foreground resume can replace the socket before its close event.
+      // Allow another press only after the new socket has synced the turn.
+      lastBuzz.current = -1
+      buzzSeq.current = -1
       let synced = false
       const scheme = location.protocol === 'https:' ? 'wss:' : 'ws:'
       const ws = new WebSocket(scheme + '//' + location.host + '/api/rooms/' + session.code + '/ws')
@@ -89,7 +84,13 @@ export function useConnection(
       received = Date.now()
       const ping = () => ws.send(JSON.stringify({ action: 'ping', clientTime: Date.now() }))
       ws.onopen = () => {
-        ws.send(JSON.stringify({ token: session.token }))
+        // Some mobile WebKit versions play only the picture of an MP4 with
+        // Opus sound. Ask for the common H.264/AAC version in that case too.
+        const video = document.createElement('video')
+        const basicVideo =
+          !video.canPlayType('video/mp4; codecs="av01.0.08M.08, opus"') ||
+          (navigator.vendor === 'Apple Computer, Inc.' && navigator.maxTouchPoints > 0)
+        ws.send(JSON.stringify({ token: session.token, basicVideo }))
         ping()
       }
       ws.onmessage = (e) => {
@@ -108,6 +109,9 @@ export function useConnection(
             break
           case 'chat':
             setChat(data.messages || [])
+            break
+          case 'retry':
+            notify(data.error)
             break
           case 'exit':
             stopped = true
@@ -132,7 +136,6 @@ export function useConnection(
         if (stopped || ws !== socket.current) return
         window.clearInterval(heartbeat)
         setConnected(false)
-        lastBuzz.current = -1
         retry = window.setTimeout(dial, Math.min(4000, 300 * 2 ** attempts++))
       }
       heartbeat = window.setInterval(() => {

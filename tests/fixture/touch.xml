@@ -41,7 +41,19 @@
     <question price="300">
       <params>
         <param name="question" type="content">
-          <item type="html"><![CDATA[<div data-si="test">2 + 2 = ?</div>]]></item>
+          <item type="html"><![CDATA[
+            <div data-si="test">2 + 2 = ?</div>
+            <output></output>
+            <script>
+              const keys = ['ArrowLeft', 'KeyQ', 'KeyE']
+              const log = document.querySelector('output')
+              for (const type of ['keydown', 'keyup']) {
+                document.body.addEventListener(type, (event) => {
+                  if (keys.includes(event.code)) log.textContent += event.code + ':' + type + ' '
+                })
+              }
+            </script>
+          ]]></item>
         </param>
       </params>
       <right><answer>4</answer></right>

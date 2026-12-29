@@ -62,12 +62,14 @@ export function Room({ session, exit, notify, sound, toggle }: Props) {
   const { state, connected, send, offset, rtt, chat } = useConnection(session, exit, notify)
   useFeedback(state, sound)
   const [dialog, open] = useState<Dialog>()
-  const [action, setAction] = useState<Confirm>('leave')
+  const [{ action, turn }, setConfirmation] = useState<{ action: Confirm; turn?: number }>({
+    action: 'leave',
+  })
   const [read, seen] = useState(0)
   const [full, setFull] = useState(!!document.fullscreenElement)
   const close = () => open(undefined)
   const confirm = (action: Confirm) => {
-    setAction(action)
+    setConfirmation({ action, turn: state?.turn })
     open('confirm')
   }
   const { code } = session
@@ -92,6 +94,7 @@ export function Room({ session, exit, notify, sound, toggle }: Props) {
       </main>
     )
   const { host, me, can } = identify(state)
+  const stale = action !== 'leave' && action !== 'closeRoom' && (turn !== state.turn || !can(action))
   const live = state.phase !== 'lobby' && state.phase !== 'finished'
   const unread = last && last.at > read && last.id !== me.id
   const props = { state, code, send, connected, offset, sound }
@@ -152,13 +155,15 @@ export function Room({ session, exit, notify, sound, toggle }: Props) {
         <Modal title={dialogs[dialog]} close={close} key={dialog}>
           {dialog === 'invite' && <Invite code={code} />}
           {dialog === 'help' && <Help />}
-          {dialog === 'chat' && <ChatPanel chat={chat} send={send} />}
-          {dialog === 'rules' && <Preferences state={state} send={send} close={close} />}
-          {dialog === 'players' && <Participants state={state} send={send} />}
+          {dialog === 'chat' && <ChatPanel chat={chat} me={me.id} send={send} connected={connected} />}
+          {dialog === 'rules' && (
+            <Preferences key={JSON.stringify(state.settings)} {...props} close={close} />
+          )}
+          {dialog === 'players' && <Participants {...props} />}
           {dialog === 'pack' && <ChangePack session={session} close={close} />}
           {dialog === 'confirm' && (
             <>
-              <p>{confirmations[action]}</p>
+              <p>{stale ? 'Ход изменился. Выберите действие заново.' : confirmations[action]}</p>
               <div className="row">
                 <button className="secondary grow" onClick={close}>
                   Отмена
@@ -169,7 +174,7 @@ export function Room({ session, exit, notify, sound, toggle }: Props) {
                     send(action === 'closeRoom' ? 'leave' : action)
                     close()
                   }}
-                  disabled={!connected}
+                  disabled={!connected || stale}
                 >
                   Подтвердить
                 </button>
@@ -309,7 +314,7 @@ function Lobby({ state, code, send, connected, open }: RoomProps & { open: (name
             <h2>Участники</h2>
             <small>{count(contestants.length, ['игрок', 'игрока', 'игроков'])}</small>
           </div>
-          <Participants state={state} send={send} />
+          <Participants state={state} send={send} connected={connected} />
           {!host && (
             <button className="secondary" onClick={() => open('invite')}>
               <QrCode />

@@ -28,7 +28,6 @@ async function client(browser, width, errors) {
   })
   await page.addInitScript(() => {
     if (window.top !== window) return
-    localStorage.setItem('sound', 'off')
     window.WebSocket = class extends WebSocket {
       constructor(...args) {
         super(...args)
@@ -80,6 +79,8 @@ async function inspect(page, turn, reveal) {
       if (window.auditError) throw new Error(window.auditError)
       const q = s.question
       if (!q || !document.querySelector('.stage')) return false
+      if (document.querySelector('.time')) throw Error('У игрока виден обратный отсчёт')
+      if (s.phase === 'buzz' && !document.querySelector('.buzz-frame')) return false
       if (
         !reveal &&
         (q.right || q.wrong || q.target || q.showmanComments || s.players.some((p) => p.suggested != null))
@@ -103,14 +104,16 @@ async function inspect(page, turn, reveal) {
             (el) => el.src.includes(item.url),
           )
           if (!media) return false
-          if (media instanceof HTMLMediaElement && media.paused && !media.dataset.started) {
-            // Some mobile browsers wait until play is requested explicitly.
-            media.dataset.started = '1'
-            media.scrollIntoView({ block: 'center' })
-            media.muted = true
-            void media.play().catch((e) => {
-              media.dataset.blocked = e.name
-            })
+          if (media instanceof HTMLMediaElement) {
+            if (media.controls) throw Error('Появился ручной плеер')
+            // A short clip can finish before inspection. In the default
+            // mode all question tracks also pause as soon as reading ends.
+            if (!item.option) {
+              const ranges = media.played
+              if (!ranges.length || ranges.end(0) <= ranges.start(0)) return false
+              if (!reveal && s.phase !== 'read' && s.settings.falseStarts === 'all' && !media.paused)
+                return false
+            }
           }
           if (!(media.naturalWidth || media.readyState >= 2)) return false
         }
@@ -128,7 +131,8 @@ async function inspect(page, turn, reveal) {
       return true
     },
     { turn, reveal },
-    { polling: 25 },
+    // On the first request FFmpeg has up to 45 seconds to convert a clip.
+    { polling: 25, timeout: 55000 },
   )
   await result.dispose()
 }
@@ -225,7 +229,7 @@ async function question(host, players, s, n, stats) {
     stats.playback++
   }
   if (s.phase === 'buzz') {
-    await [...players.values()][n % players.size].locator('button.buzz').tap()
+    await button([...players.values()][n % players.size], 'Ответить').tap()
     s = await stateAt(host, s.turn + 1)
   }
   if (group || q.answerType) {
@@ -327,7 +331,8 @@ await launch(async (browser, url) => {
               m.readyState,
               m.paused,
               m.currentTime,
-              m.dataset.blocked,
+              m.played.length,
+              m.controls,
               m.error?.code,
             ]),
           ]),

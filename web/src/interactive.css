@@ -24,6 +24,13 @@
   accent-color: #ffdf7b;
   flex: none;
 }
+dialog.activity {
+  margin: 0;
+  width: 100%;
+  height: 100%;
+  max-height: none;
+  border-radius: 0;
+}
 .activity .frame-slot {
   overflow: auto;
   overscroll-behavior: contain;
@@ -32,12 +39,8 @@
   position: relative;
   overflow: hidden;
 }
-.activity-bar .activity-early {
-  background: #ffdf7b;
-  color: var(--strong);
-}
-.activity .activity-bar .danger {
-  background: #e9362b;
+.activity .toast {
+  top: 60px;
 }
 .activity .activity-bar .compact {
   min-height: 44px;
@@ -57,12 +60,8 @@
   .activity .activity-bar .compact {
     padding: 6px;
   }
-  .activity .activity-bar .danger {
+  .activity .activity-bar .activity-buzz {
     white-space: nowrap;
-  }
-  .activity .activity-bar .activity-early {
-    font-variant-numeric: tabular-nums;
-    overflow-wrap: normal;
   }
   .activity .activity-bar .urgent {
     padding: 4px;

@@ -16,7 +16,8 @@ import {
 import { packDetails, PackTitle, Warnings } from './ui'
 import { discard } from './Panels'
 import { enableFeedback } from './feedback'
-import { request, preview, saved } from './network'
+import { request, preview } from './network'
+import { matchingSeat, read, saved, write } from './storage'
 import type { Preview, Session } from './types'
 
 interface Props {
@@ -32,9 +33,9 @@ interface RoomInfo {
 export function Home({ initialCode, enter }: Props) {
   const [join, setJoin] = useState(!!initialCode)
   const [code, setCode] = useState(initialCode)
-  const [name, setName] = useState(() => localStorage.getItem('name') || '')
+  const [name, setName] = useState(() => read('name') || '')
   const [watch, setWatch] = useState(false)
-  const [recent, setRecent] = useState<Session>()
+  const [recent, setRecent] = useState('')
   const [info, setInfo] = useState<RoomInfo>()
   const [demo, setDemo] = useState<Preview>()
   const [pack, setPack] = useState<Preview>()
@@ -47,10 +48,10 @@ export function Home({ initialCode, enter }: Props) {
   const busy = progress !== undefined || loading
 
   useEffect(() => {
-    const previous = saved(localStorage.getItem('lastRoom') || '')
+    const previous = saved(read('lastRoom') || '')
     if (previous && !initialCode) {
       request('/api/rooms/' + previous.code)
-        .then(() => setRecent(previous))
+        .then(() => setRecent(previous.code))
         .catch(() => {})
     }
     request<Preview>('/api/preview')
@@ -97,22 +98,23 @@ export function Home({ initialCode, enter }: Props) {
       setError('Введите имя')
       return
     }
-    if (localStorage.getItem('sound') !== 'off') enableFeedback()
+    if (read('sound') !== 'off') enableFeedback()
     setLoading(true)
     setError('')
     try {
       const body = new FormData()
       body.set('name', name.trim())
       if (pack) body.set('key', pack.key)
+      const role = watch ? 'spectator' : 'player'
       const session = join
-        ? saved(code) ||
+        ? matchingSeat(code, name.trim(), role) ||
           (await request<Session>('/api/rooms/' + code + '/join', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ name: name.trim(), role: watch ? 'spectator' : 'player' }),
+            body: JSON.stringify({ name: name.trim(), role }),
           }))
         : await request<Session>('/api/rooms', { method: 'POST', body })
-      localStorage.setItem('name', name.trim())
+      write('name', name.trim())
       enter(session)
     } catch (e) {
       setError((e as Error).message)
@@ -122,6 +124,16 @@ export function Home({ initialCode, enter }: Props) {
   function changeTab(next: boolean) {
     setJoin(next)
     setError('')
+  }
+  function resume() {
+    // Another tab can leave or replace a seat while this page stays open.
+    const current = saved(recent)
+    if (current) enter(current)
+    else {
+      setCode(recent)
+      setRecent('')
+      changeTab(true)
+    }
   }
   return (
     <main className="home">
@@ -136,8 +148,8 @@ export function Home({ initialCode, enter }: Props) {
       <div className="setup">
         <div className="panel setup-panel">
           {recent && (
-            <button className="secondary return-room" disabled={busy} onClick={() => enter(recent)}>
-              Вернуться в комнату {recent.code} <ArrowRight size={18} />
+            <button className="secondary return-room" disabled={busy} onClick={resume}>
+              Вернуться в комнату {recent} <ArrowRight size={18} />
             </button>
           )}
           <div className="tabs">
@@ -190,7 +202,7 @@ export function Home({ initialCode, enter }: Props) {
                       {info.phase === 'lobby'
                         ? 'Сбор игроков'
                         : info.phase === 'finished'
-                          ? 'Игра завершена'
+                          ? 'Игра завершена. Чтобы посмотреть итоги, войдите зрителем'
                           : 'Игра идёт'}
                     </small>
                   </div>

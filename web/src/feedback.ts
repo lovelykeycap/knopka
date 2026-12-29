@@ -1,10 +1,12 @@
 import { useEffect, useRef } from 'react'
 import type { State } from './types'
+import { preparePlayback } from './playback'
 
 // A short, filtered burst of noise provides a mechanical button click.
 // Browsers permit audio only after an interaction on this device.
 let audio: AudioContext | undefined
 export function enableFeedback() {
+  preparePlayback()
   if (typeof AudioContext === 'undefined') return
   try {
     audio ??= new AudioContext()

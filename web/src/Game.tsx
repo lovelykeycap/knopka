@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react'
+import { useEffect, useLayoutEffect, useState, type FormEvent } from 'react'
 import {
   ArrowRight,
   Check,
@@ -16,10 +16,10 @@ import {
 import { identify, type RoomProps, type Question } from './types'
 import { Avatar, score } from './ui'
 import { Content } from './Media'
-import { Clock, useSeconds } from './Clock'
+import { Clock } from './Clock'
 import { BuzzFrame } from './Reading'
 import { preventBuzzClick } from './buzzer'
-import { AnswerOptions, TargetImage, Recommendation } from './Answer'
+import { AnswerOptions, Recommendation } from './Answer'
 import './answer.css'
 
 const names: Record<string, string> = {
@@ -42,7 +42,7 @@ export function Game(props: Props) {
     window.scrollTo(0, 0)
   }, [state.round, q?.part, !!q, phase === 'reveal'])
   if (phase === 'finished') {
-    const results = [...contestants].sort((a, b) => b.score - a.score)
+    const results = contestants.filter((p) => !p.waiting).sort((a, b) => b.score - a.score)
     return (
       <main className="panel results">
         <Trophy size={48} />
@@ -107,7 +107,7 @@ export function Game(props: Props) {
           </button>
         ))}
       </div>
-      {q ? <QuestionView {...props} question={q} /> : <Board {...props} />}
+      {q ? <QuestionView key={q.id} {...props} question={q} /> : <Board {...props} />}
       {paused && (
         <div className="pause">
           <Pause size={40} />
@@ -192,23 +192,38 @@ function Board({ state, send, connected }: RoomProps) {
 
 function QuestionView(props: RoomProps & { question: Question }) {
   const { question: q, state, offset, code, sound, send } = props
-  const { active, host, contestants, chooser, me, can } = identify(state)
+  const { active, host, contestants, chooser, me, can, showBuzzer } = identify(state)
   const { phase, paused } = state
   const reveal = phase === 'reveal'
   const judge = phase === 'answer' || phase === 'judge'
   const joint = phase === 'write' || phase === 'bet'
-  const media = { code, paused: paused || (judge && q.type === 'simple'), sound }
+  const readingFinished = state.settings.autoOpen && state.settings.falseStarts === 'all' && phase !== 'read'
+  const stopQuestion =
+    readingFinished ||
+    phase === 'judge' ||
+    (phase === 'answer' &&
+      (q.type === 'simple' ||
+        active?.ready ||
+        (!!(q.answerDuration || state.settings.answerTime) && !state.deadline)))
+  const media = { code, paused, sound }
+  const mapAccess = useState<string>()
   const playing = contestants.filter((p) => p.eligible)
   const right = q.right?.join(' / ')
-  const showBuzzer =
-    can('buzz') || can('falseStart') || (!!me.falseStartUntil && (phase === 'read' || phase === 'buzz'))
   const noContent = !q.content?.length
-  const pointImage = q.content?.find((it) => it.type === 'image')
+  const pointImage =
+    q.answerType === 'point'
+      ? q.content?.filter((it) => it.type === 'image' && it.placement !== 'replic').at(-1)
+      : undefined
   const targetAnswer = q.answerType === 'point' && q.target && pointImage
+  const hasMedia =
+    (reveal && targetAnswer) ||
+    (reveal ? q.answer : q.content)?.some(
+      (item) => item.url && ['image', 'video', 'audio'].includes(item.type),
+    )
   const number = q.answerType === 'number'
   return (
     <div className={'question-view ' + (showBuzzer ? 'can-buzz' : '')}>
-      <section className={'stage ' + (reveal ? 'revealed' : '')}>
+      <section className={'stage' + (reveal ? ' revealed' : '') + (hasMedia ? ' media-stage' : '')}>
         <div className="stage-head">
           <b>
             {q.theme || names[q.type]}
@@ -228,14 +243,23 @@ function QuestionView(props: RoomProps & { question: Question }) {
               {right && <div className="prompt">{right}</div>}
               {number && !!q.answerDeviation && <span>Допуск ±{q.answerDeviation}</span>}
               {targetAnswer && (
-                <TargetImage
-                  src={'/api/rooms/' + code + '/media/' + encodeURIComponent(pointImage.url!)}
+                <Content
+                  {...media}
+                  items={[pointImage]}
+                  mapImage={pointImage}
+                  mapAccess={mapAccess}
                   room={props}
                 />
               )}
               <Content key={'r' + q.part} {...media} items={q.answer} room={props} />
               {!right && !targetAnswer && !q.answer?.length && (
-                <div>{q.type === 'secretNoQuestion' ? 'Бонус начислен' : 'Ответ не указан в паке'}</div>
+                <div>
+                  {q.type === 'secretNoQuestion'
+                    ? active?.correct
+                      ? 'Бонус начислен'
+                      : 'Подарок пропущен'
+                    : 'Ответ не указан в паке'}
+                </div>
               )}
               {q.comments && <p className="explanation">{q.comments}</p>}
             </>
@@ -275,7 +299,15 @@ function QuestionView(props: RoomProps & { question: Question }) {
               ) : noContent ? (
                 <p className="prompt">Слушайте ведущего</p>
               ) : (
-                <Content key={q.part} items={q.content} {...media} room={props} />
+                <Content
+                  key={q.part}
+                  items={q.content}
+                  {...media}
+                  paused={paused || stopQuestion}
+                  room={props}
+                  mapImage={pointImage}
+                  mapAccess={mapAccess}
+                />
               )}
               <AnswerOptions {...props} />
               {phase === 'bid' && q.leader && (
@@ -312,9 +344,17 @@ function QuestionView(props: RoomProps & { question: Question }) {
           </div>
         )}
         {phase === 'buzz' && !showBuzzer && (
-          <div className="answering">{me.tried ? 'Вы уже отвечали' : 'Кнопка открыта'}</div>
+          <div className="answering">
+            {me.waiting
+              ? state.final
+                ? 'Финал уже начался'
+                : 'Вы в игре со следующего вопроса'
+              : me.tried
+                ? 'Вы уже отвечали'
+                : 'Кнопка открыта'}
+          </div>
         )}
-        {phase === 'read' && (
+        {phase === 'read' && !hasMedia && !showBuzzer && (
           <div className="answering">
             {state.readingDuration || q.content?.some((item) => item.type === 'text')
               ? 'Читаем вопрос'
@@ -340,22 +380,26 @@ function QuestionView(props: RoomProps & { question: Question }) {
             ))}
         </div>
       )}
-      {host && !reveal && (right || q.target || q.showmanComments || q.wrong?.length || q.comments) && (
-        <details className="host-note" key={phase + String(!!right)} open={judge}>
-          <summary>Подсказка для ведущего</summary>
-          {right && <b>{right}</b>}
-          {number && !!q.answerDeviation && <span> · Допуск ±{q.answerDeviation}</span>}
-          {targetAnswer && <p>Верная область отмечена зелёным на картинке.</p>}
-          {q.wrong?.length ? <div>Не засчитывать — {q.wrong.join(', ')}</div> : null}
-          {q.showmanComments && <p>{q.showmanComments}</p>}
-          {q.comments && <p>{q.comments}</p>}
-        </details>
-      )}
-      {!paused && <Controls {...props} question={q} />}
+      {host &&
+        !reveal &&
+        (right || q.target || q.showmanComments || q.wrong?.length || q.comments || q.keyContent?.length) && (
+          <details className="host-note" key={phase + String(!!right)} open={judge}>
+            <summary>Подсказка для ведущего</summary>
+            {right && <b>{right}</b>}
+            {q.keyContent && <Content {...media} items={q.keyContent} manual />}
+            {number && !!q.answerDeviation && <span> · Допуск ±{q.answerDeviation}</span>}
+            {targetAnswer && <p>Верная область отмечена зелёным на картинке.</p>}
+            {q.wrong?.length ? <div>Не засчитывать — {q.wrong.join(', ')}</div> : null}
+            {q.showmanComments && <p>{q.showmanComments}</p>}
+            {q.comments && <p>{q.comments}</p>}
+          </details>
+        )}
+      <Controls key={showBuzzer ? 'buzzer' : state.phaseId} {...props} question={q} />
       {reveal && q.content?.length ? (
         <details className="host-note">
           <summary>Посмотреть вопрос</summary>
-          <Content items={q.content} {...media} paused />
+          {q.context && <p>{q.context}</p>}
+          <Content items={q.content} {...media} manual />
         </details>
       ) : null}
       {can('undo') && (
@@ -368,8 +412,8 @@ function QuestionView(props: RoomProps & { question: Question }) {
   )
 }
 
-function Controls({ question: q, state, send, connected, offset }: RoomProps & { question: Question }) {
-  const { can, me, contestants, active, host } = identify(state)
+function Controls({ question: q, state, send, connected }: RoomProps & { question: Question }) {
+  const { can, me, contestants, active, host, showBuzzer, buzzAction } = identify(state)
   const { phase } = state
   const judging = can('correct')
   const number = q.answerType === 'number'
@@ -377,10 +421,15 @@ function Controls({ question: q, state, send, connected, offset }: RoomProps & {
     (q.answerType === 'select' && !!q.answerOptions?.length) ||
     (q.answerType === 'point' && q.content?.some((it) => it.type === 'image'))
   const betting = can('bid') || can('price') || can('bet')
+  const [reply, setReply] = useState('')
+  const [amount, setAmount] = useState(String(q.min))
+  if (state.paused) return null
   function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault()
-    const text = String(new FormData(e.currentTarget).get('reply')).trim()
-    if (text) send('submit', { text })
+    const text = reply.trim()
+    const input = e.currentTarget.querySelector('input')!
+    input.setCustomValidity(text ? '' : 'Введите ответ')
+    if (input.reportValidity()) send('submit', { text })
   }
   return (
     <div className="controls">
@@ -397,7 +446,7 @@ function Controls({ question: q, state, send, connected, offset }: RoomProps & {
         </div>
       )}
       {(betting || can('pass') || can('allIn')) && (
-        <div className="bets" key={state.turn}>
+        <div className="bets">
           {host && active && active.id !== me.id && <small>Выбор за игрока · {active.name}</small>}
           {betting && (
             <form
@@ -417,7 +466,8 @@ function Controls({ question: q, state, send, connected, offset }: RoomProps & {
                   min={q.min}
                   max={q.max}
                   step={q.step || 1}
-                  defaultValue={q.min}
+                  value={amount}
+                  onChange={(e) => setAmount(e.currentTarget.value)}
                   required
                 />
               </label>
@@ -444,11 +494,15 @@ function Controls({ question: q, state, send, connected, offset }: RoomProps & {
       {can('submit') && !custom && (
         <form className="reply row" onSubmit={submit}>
           <input
-            maxLength={500}
+            value={reply}
+            onChange={(e) => {
+              e.currentTarget.setCustomValidity('')
+              setReply(Array.from(e.currentTarget.value).slice(0, 500).join(''))
+            }}
             required
             name="reply"
             inputMode={number ? 'decimal' : 'text'}
-            pattern={number ? '[+\\-]?(?:[0-9]+(?:[.,][0-9]*)?|[.,][0-9]+)' : undefined}
+            pattern={number ? '\\s*[+\\-]?(?:[0-9]+(?:[.,][0-9]*)?|[.,][0-9]+)\\s*' : undefined}
             title={number ? 'Введите число' : undefined}
             autoComplete="off"
             placeholder={
@@ -462,13 +516,12 @@ function Controls({ question: q, state, send, connected, offset }: RoomProps & {
         </form>
       )}
       {phase === 'write' && me.ready && <b className="waiting">Ответ принят · {me.answer}</b>}
-      {!state.paused && me.falseStartUntil && (phase === 'read' || phase === 'buzz') ? (
-        <Blocked until={me.falseStartUntil} offset={offset} />
-      ) : (
-        (can('buzz') || can('falseStart')) && (
-          <Buzzer send={send} connected={connected} early={can('falseStart')} key={state.turn} />
-        )
+      {showBuzzer && !!me.falseStartUntil && (
+        <span className="toast" role="status">
+          Фальстарт
+        </span>
       )}
+      {showBuzzer && <Buzzer send={send} action={connected ? buzzAction : undefined} />}
       {can('check') && (
         <button className="secondary" onClick={() => send('check')}>
           Сверить с ответом пака
@@ -496,9 +549,11 @@ function Controls({ question: q, state, send, connected, offset }: RoomProps & {
           {phase === 'write' ? 'Закончить приём ответов' : 'Закончить приём ставок'}
         </button>
       )}
-      {can('open') && (
+      {/* Keep the playing host's sticky controls the same height as the frame opens. */}
+      {(can('open') || (host && showBuzzer && phase === 'buzz')) && (
         <button
           className={state.settings.autoOpen ? 'secondary' : 'primary big'}
+          disabled={!can('open')}
           onClick={() => send('open')}
         >
           {state.settings.autoOpen ? 'Пропустить чтение' : 'Разрешить ответы'}
@@ -524,28 +579,16 @@ function Controls({ question: q, state, send, connected, offset }: RoomProps & {
   )
 }
 
-function Blocked({ until, offset }: { until: number; offset: number }) {
-  const seconds = useSeconds(until, offset)
-  return (
-    <button className="buzz-control blocked-buzz" disabled>
-      Фальстарт · {seconds} с
-    </button>
-  )
-}
-
-function Buzzer({ send, connected, early }: Pick<RoomProps, 'send' | 'connected'> & { early: boolean }) {
-  const action = early ? 'falseStart' : 'buzz'
-  const [pressed, press] = useState(false)
-  useEffect(() => {
+function Buzzer({ send, action }: Pick<RoomProps, 'send'> & { action?: 'falseStart' | 'buzz' }) {
+  // Switch the shortcut in the same commit that draws the frame.
+  useLayoutEffect(() => {
     function key(e: KeyboardEvent) {
       if (
         e.defaultPrevented ||
         e.code !== 'Space' ||
-        e.repeat ||
         e.altKey ||
         e.ctrlKey ||
         e.metaKey ||
-        !connected ||
         document.querySelector('dialog[open],.activity:not([hidden])') ||
         (e.target as HTMLElement)?.closest(
           'input,textarea,select,button:not(.buzz-control),audio,video,summary,[contenteditable]',
@@ -553,33 +596,29 @@ function Buzzer({ send, connected, early }: Pick<RoomProps, 'send' | 'connected'
       )
         return
       e.preventDefault()
-      send(action)
-      press(true)
+      if (action && !e.repeat) send(action)
     }
     window.addEventListener('keydown', key)
     return () => window.removeEventListener('keydown', key)
-  }, [send, connected, action])
+  }, [send, action])
   return (
     <button
-      className={'buzz-control ' + (early ? 'early-buzz' : 'buzz')}
+      className="buzz-control"
       ref={preventBuzzClick}
-      disabled={!connected}
+      disabled={!action}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter' && e.repeat) e.preventDefault()
+      }}
       onPointerDown={(e) => {
-        if (e.isPrimary && e.button === 0) {
-          send(action)
-          press(true)
-        }
+        if (action && e.isPrimary && e.button === 0) send(action)
       }}
       onClick={(e) => {
-        if (e.detail === 0) {
-          send(action)
-          press(true)
-        }
+        if (action && e.detail === 0) send(action)
       }}
     >
       <Zap fill="currentColor" />
-      {pressed ? 'Отправлено…' : early ? 'Ждите рамку' : 'Ответить'}
-      {!early && <kbd>Пробел</kbd>}
+      Ответить
+      <kbd aria-hidden="true">Пробел</kbd>
     </button>
   )
 }

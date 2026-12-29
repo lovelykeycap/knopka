@@ -4,6 +4,8 @@ import { execFileSync } from 'node:child_process'
 import { join } from 'node:path'
 import { launch } from './launch.mjs'
 import { multiplayer } from './multiplayer.mjs'
+import { roomControls } from './room-controls.mjs'
+import { sessions } from './sessions.mjs'
 import { touch } from './touch.mjs'
 
 const button = (page, name) => page.getByRole('button', { name, exact: true })
@@ -18,7 +20,7 @@ async function checkWidth(page) {
 async function checkImage(page) {
   await page.waitForFunction(() => {
     const img = document.querySelector('.stage img')
-    return img?.complete && img.naturalWidth === 1000 && img.naturalHeight === 260
+    return img?.complete && img.naturalWidth === 1000 && img.naturalHeight === 260 && img.clientWidth >= 300
   })
   return page.locator('.stage img').getAttribute('src')
 }
@@ -37,6 +39,27 @@ async function run(browser, url, pack) {
   const errors = []
   for (const page of pages) {
     page.setDefaultTimeout(10_000)
+    // Observe the short clip before querying the page. A Playwright evaluation
+    // during startup can itself grant user activation in WebKit.
+    await page.addInitScript(() => {
+      if (window !== top) return
+      // One media load can involve multiple HTTP Range requests in WebKit.
+      window.audioLoads = []
+      document.addEventListener(
+        'loadstart',
+        (event) => {
+          if (event.target.matches('.stage audio[src]')) window.audioLoads.push(event.target.src)
+        },
+        true,
+      )
+      document.addEventListener(
+        'playing',
+        (event) => {
+          if (event.target.matches('.stage audio')) console.debug('stage audio playing')
+        },
+        true,
+      )
+    })
     page.on('pageerror', (error) => errors.push(error.message))
     page.on('response', (response) => {
       if (response.status() >= 400 && response.url().includes('/api/')) {
@@ -95,9 +118,11 @@ async function run(browser, url, pack) {
   assert.ok(await cell(viewer, 100).isDisabled(), 'Зритель не выбирает вопросы')
   await checkWidth(player)
   await cell(player, 100).tap()
-  await button(player, 'Ждите рамку').waitFor()
+  await button(player, 'Ответить').waitFor()
   const images = await Promise.all(pages.map(checkImage))
   assert.equal(new Set(images).size, 1)
+  await host.locator('.stage-head .time').waitFor()
+  for (const page of [player, viewer]) assert.equal(await page.locator('.time').count(), 0)
   await checkWidth(player)
   await player.locator('.buzz-frame').waitFor()
   await checkWidth(player)
@@ -109,44 +134,86 @@ async function run(browser, url, pack) {
   for (const page of pages) {
     await text(page, 'Правильный ответ')
     assert.notEqual(await checkImage(page), images[0], 'Загружена иллюстрация ответа')
+    if (page !== host) assert.equal(await page.locator('.time').count(), 0)
     await text(page.locator('.scores'), '100')
   }
-  await player.reload()
-  await text(player.locator('.scores'), '100')
   await button(host, 'Дальше').click()
-  console.log('Касание в мобильном режиме, письменный ответ, PNG и счёт после переподключения проверены')
+  console.log('Касание в мобильном режиме, письменный ответ и PNG проверены')
 
-  await cell(player, 200).tap()
+  // Only the host sees an undecodable original. Its real recording and the
+  // other browsers' copies stay intact so the server can convert the WAV.
+  const checkConversion = !!process.env.CHECK_FFMPEG
+  let unsupportedSource
+  const originalMedia = (u) =>
+    u.origin === url && u.pathname.startsWith('/api/rooms/' + code + '/media/') && !u.search
+  if (checkConversion) {
+    await host.route(originalMedia, (route) => {
+      if (route.request().method() !== 'GET') return route.continue()
+      unsupportedSource = route.request().url()
+      return route.fulfill({ status: 200, contentType: 'audio/x-unsupported', body: Buffer.alloc(256) })
+    })
+  }
+
+  // The host chooses. On the phone only the normal join and game interactions
+  // have granted permission so far. Reloading would lose it in WebKit.
+  await Promise.all([
+    ...pages.map((page) => page.waitForEvent('console', (m) => m.text() === 'stage audio playing')),
+    cell(host, 200).click(),
+  ])
   await Promise.all(
     pages.map((page) =>
-      page.waitForFunction(() => {
-        const audio = document.querySelector('.stage audio')
-        return audio?.readyState >= 2 && audio.duration === 1.5
-      }),
+      page.waitForFunction(
+        (converted) => {
+          const audio = document.querySelector('.stage audio')
+          if (!audio || audio.readyState < 2 || !Number.isFinite(audio.duration)) return false
+          // AAC encoder padding can change the decoded duration by a few frames.
+          if (Math.abs(audio.duration - 1.5) > (converted ? 0.1 : 0))
+            throw Error('Неверная длительность аудио')
+          if (new URL(audio.currentSrc).search !== (converted ? '?compat=audio' : ''))
+            throw Error('Воспроизведена не та версия аудио')
+          if (audio.controls || document.querySelector('.media-tools')) throw Error('Появился ручной плеер')
+          // The clip can already have ended. A seek alone gives no played interval.
+          let seconds = 0
+          const ranges = audio.played
+          for (let i = 0; i < ranges.length; ++i) seconds += ranges.end(i) - ranges.start(i)
+          return seconds > 0.1
+        },
+        checkConversion && page === host,
+      ),
     ),
   )
-  if (process.env.CHECK_FFMPEG) {
-    const original = await player.locator('.stage audio').getAttribute('src')
-    const result = await player.request.get(url + original + '?compat=audio', {
+  // The host's duration report should replace the 15 s fallback.
+  await button(player, 'Ответить').waitFor()
+  await player.locator('.buzz-frame').waitFor()
+  await player.waitForFunction(() => document.querySelector('.stage audio')?.paused)
+  assert.equal(await player.locator('.time').count(), 0)
+  if (checkConversion) {
+    await host.unroute(originalMedia)
+    const original = await player.locator('.stage audio').evaluate((audio) => audio.currentSrc)
+    assert.equal(unsupportedSource, original, 'Исходная дорожка не была подменена у ведущего')
+    const compatible = original + '?compat=audio'
+    assert.deepEqual(
+      await host.evaluate(() => window.audioLoads),
+      [original, compatible],
+      'Ожидался один автоматический переход с WAV на M4A',
+    )
+    const result = await player.request.get(compatible, {
       headers: { Range: 'bytes=0-31' },
     })
     assert.equal(result.status(), 206)
     assert.equal(result.headers()['content-type'], 'audio/mp4')
-    assert.equal((await result.body()).toString('ascii', 4, 8), 'ftyp')
-    await player.locator('.media-tools summary').tap()
-    await button(player, 'Преобразовать на компьютере ведущего').tap()
-    await player.waitForFunction(() => {
-      const m = document.querySelector('.stage audio')
-      return m?.src.includes('?compat=audio') && m.readyState >= 2
-    })
-    console.log('Совместимая звуковая дорожка M4A и HTTP Range проверены')
+    const bytes = await result.body()
+    assert.equal(bytes.toString('ascii', 4, 8), 'ftyp')
+    assert.match(result.headers()['content-range'], /^bytes 0-31\/\d+$/)
+    assert.equal(bytes.length, 32)
+    console.log('Автоматический переход на M4A и HTTP Range проверены')
   }
-  await player.locator('.stage audio').evaluate((audio) => audio.play())
-  await player.waitForFunction(() => document.querySelector('audio').currentTime > 0.1)
-  // The host's WAV duration report should replace the 15 s fallback.
-  await player.locator('button.buzz').waitFor()
   await button(host, 'Показать ответ').click()
+  await player.locator('.revealed').waitFor()
+  await player.reload()
+  await text(player.locator('.scores'), '100')
   await button(host, 'Дальше').click()
+  console.log('Автозапуск аудио на трёх устройствах и счёт после переподключения проверены')
 
   await cell(player, 300).tap()
   for (const page of pages) {
@@ -157,7 +224,7 @@ async function run(browser, url, pack) {
   }
   await button(host, 'Показать ответ').click()
   await button(host, 'Дальше').click()
-  console.log('Медиа во всех трёх контекстах загружены, WAV воспроизведён, HTML изолирован')
+  console.log('HTML изолирован на всех трёх устройствах')
 
   await button(player, 'Особый случай за 100').tap()
   await text(player, 'Без риска')
@@ -192,6 +259,7 @@ async function run(browser, url, pack) {
   await player.getByRole('spinbutton').fill('50')
   await button(player, 'Поставить').tap()
   await player.getByLabel('Ваш ответ').fill('45')
+  assert.equal(await player.locator('.time').count(), 0)
   await button(player, 'Отправить ответ').tap()
   await text(host.getByRole('status'), '45')
   await button(host, 'Верно').click()
@@ -212,4 +280,6 @@ await launch(async (browser, url, work) => {
   execFileSync('go', ['run', './tests/fixture', '-touch', touchPack], { stdio: 'inherit' })
   await touch(browser, url, touchPack)
   await multiplayer(browser, url)
+  await roomControls(browser, url)
+  await sessions(browser, url)
 })

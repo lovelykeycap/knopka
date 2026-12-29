@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Gamepad2, Minimize2, RotateCw, ZoomIn, ZoomOut, Zap, Volume2, VolumeX } from 'lucide-react'
 import { type RoomProps, identify } from './types'
-import { Clock, useSeconds } from './Clock'
+import { Clock } from './Clock'
+import { BuzzFrame } from './Reading'
 import { preventBuzzClick } from './buzzer'
 import './interactive.css'
 
@@ -43,15 +44,16 @@ export function Interactive({ src, sound, room }: { src: string; sound: boolean;
   const [volume, setVolume] = useState(sound)
   const [viewport, setViewport] = useState(empty)
   const [minimum, requireSize] = useState(empty)
+  const dialog = useRef<HTMLDialogElement>(null)
   const iframe = useRef<HTMLIFrameElement>(null)
   const slot = useRef<HTMLDivElement>(null)
+  const returnOnRelease = useRef(false)
   const role = state && identify(state)
   const can = (action: string) => !!role?.can(action)
   const answering = state?.phase === 'answer' || state?.phase === 'judge' ? role?.active : undefined
   const judging = can('correct') && !can('submit')
-  const early = can('falseStart')
-  const blocked = !!role?.me.falseStartUntil && (state?.phase === 'read' || state?.phase === 'buzz')
-  const penalty = useSeconds(blocked ? role?.me.falseStartUntil || 0 : 0, room?.offset || 0)
+  const buzzAction = role?.buzzAction
+  const reply = can('submit')
   const manual = state?.phase === 'read' && !state.deadline && (can('open') || can('next'))
   const open = large && !state?.paused
   const enabled = volume && open
@@ -61,6 +63,14 @@ export function Interactive({ src, sound, room }: { src: string; sound: boolean;
   const scale = zoom ? Math.max(1, fit * 1.6) : fit
   const send = (data: Record<string, unknown>) =>
     iframe.current?.contentWindow?.postMessage({ channel: 'knopka-control', ...data }, '*')
+  // Keep the frame mounted when minimised, but only allow Tab to reach
+  // controls inside the activity while it covers the quiz.
+  useLayoutEffect(() => {
+    const node = dialog.current
+    if (!node || !open) return
+    node.showModal()
+    return () => node.close()
+  }, [open])
   useEffect(() => setVolume(sound), [sound])
   useEffect(() => {
     function message(e: MessageEvent) {
@@ -117,8 +127,10 @@ export function Interactive({ src, sound, room }: { src: string; sound: boolean;
   }, [ready, open, scale, width, height])
   useEffect(() => {
     if (ready) send({ event: 'sound', sound: enabled })
-    if (open && ready) iframe.current?.focus()
-  }, [ready, open, enabled])
+  }, [ready, enabled])
+  useEffect(() => {
+    if (open && ready) iframe.current?.focus({ preventScroll: true })
+  }, [ready, open, volume, zoom])
   useEffect(() => {
     if (!judging) return
     expand(false)
@@ -147,6 +159,15 @@ export function Interactive({ src, sound, room }: { src: string; sound: boolean;
   function returnToQuestion() {
     expand(false)
     window.requestAnimationFrame(() => document.querySelector<HTMLInputElement>('.reply input')?.focus())
+  }
+  function pressAnswer() {
+    // A held early tap must not close the activity when the frame appears.
+    returnOnRelease.current = buzzAction === 'buzz' || reply
+    if (buzzAction) room?.send(buzzAction)
+  }
+  function releaseAnswer() {
+    if (returnOnRelease.current) returnToQuestion()
+    returnOnRelease.current = false
   }
   function restart() {
     setReady(false)
@@ -191,13 +212,19 @@ export function Interactive({ src, sound, room }: { src: string; sound: boolean;
         )}
       </div>
       {loaded && (
-        <div
+        <dialog
+          ref={dialog}
           className="activity"
           hidden={!open}
-          role="dialog"
-          aria-modal="true"
           aria-label="Интерактивное задание"
+          onCancel={() => expand(false)}
         >
+          {open && room && state?.phase === 'buzz' && <BuzzFrame state={state} offset={room.offset} />}
+          {role?.showBuzzer && !!role.me.falseStartUntil && (
+            <span className="toast" role="status">
+              Фальстарт
+            </span>
+          )}
           <div className="activity-bar">
             <button
               className="icon"
@@ -246,30 +273,31 @@ export function Interactive({ src, sound, room }: { src: string; sound: boolean;
               </button>
             ) : (
               room &&
-              (early || blocked || can('buzz') || can('submit')) && (
+              (role?.showBuzzer || reply) && (
                 <button
-                  key={early ? 'early' : 'reply'}
-                  className={early || blocked ? 'activity-early compact' : 'danger compact'}
+                  className="activity-buzz compact"
                   ref={preventBuzzClick}
-                  disabled={!room.connected || blocked}
+                  disabled={!room.connected || (!buzzAction && !reply)}
                   onPointerDown={(e) => {
-                    if (e.isPrimary && e.button === 0) {
-                      if (early) room.send('falseStart')
-                      else if (can('buzz')) room.send('buzz')
-                    }
+                    // A player can hold a direction with the first finger.
+                    if (e.button !== 0 || (!e.isPrimary && e.pointerType !== 'touch')) return
+                    pressAnswer()
                   }}
-                  onTouchEnd={room.connected && !early && !blocked ? returnToQuestion : undefined}
+                  onTouchEnd={releaseAnswer}
+                  onKeyDown={(e) => {
+                    if (e.key !== 'Enter' && e.code !== 'Space') return
+                    e.preventDefault()
+                    if (e.repeat) return
+                    pressAnswer()
+                    releaseAnswer()
+                  }}
                   onClick={(e) => {
-                    if (early || blocked) {
-                      if (early && e.detail === 0) room.send('falseStart')
-                      return
-                    }
-                    if (can('buzz') && e.detail === 0) room.send('buzz')
-                    returnToQuestion()
+                    if (e.detail === 0) pressAnswer()
+                    releaseAnswer()
                   }}
                 >
                   <Zap size={18} />
-                  {blocked ? 'Фальстарт · ' + penalty : early ? 'Рано' : 'Ответить'}
+                  Ответить
                 </button>
               )
             )}
@@ -314,13 +342,18 @@ export function Interactive({ src, sound, room }: { src: string; sound: boolean;
                     key('keydown', code)
                   }}
                   onLostPointerCapture={() => key('keyup', code)}
+                  onClick={(e) => {
+                    if (e.detail !== 0) return
+                    key('keydown', code)
+                    key('keyup', code)
+                  }}
                 >
                   {keys[code]}
                 </button>
               ))}
             </div>
           )}
-        </div>
+        </dialog>
       )}
     </>
   )

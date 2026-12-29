@@ -6,12 +6,14 @@ import { Home } from './Home'
 import { enableFeedback } from './feedback'
 import { Room } from './Room'
 import { Brand, Help, HelpButton, Modal, SoundButton } from './ui'
-import { request, saved } from './network'
+import { request } from './network'
+import { forget, read, remember, saved, write } from './storage'
 import type { Session } from './types'
 import './base.css'
 import './home.css'
 import './room.css'
 import './game.css'
+import './media.css'
 
 function currentCode() {
   return location.pathname.match(/^\/(\d{4})\/?$/)?.[1] || ''
@@ -21,7 +23,7 @@ function App() {
   const display = !!code && location.search === '?display'
   const [session, setSession] = useState(() => saved(code, display))
   const [help, setHelp] = useState(false)
-  const [sound, setSound] = useState(() => localStorage.getItem('sound') !== 'off')
+  const [sound, setSound] = useState(() => read('sound') !== 'off')
   const [toast, setToast] = useState('')
   const timeout = useRef(0)
   const notify = useCallback((text: string) => {
@@ -31,14 +33,13 @@ function App() {
   }, [])
   const exit = useCallback(
     (text?: string) => {
-      if (!display && code === localStorage.getItem('lastRoom')) localStorage.removeItem('lastRoom')
-      if (code) localStorage.removeItem((display ? 'display:' : 'room:') + code)
+      if (session) forget(session, display)
       if (text) notify(text)
       history.replaceState(null, '', '/')
       setCode('')
       setSession(null)
     },
-    [code, display, notify],
+    [session, display, notify],
   )
   useEffect(() => {
     function navigate() {
@@ -63,7 +64,7 @@ function App() {
     })
       .then((data) => {
         if (abort.signal.aborted) return
-        localStorage.setItem('display:' + code, JSON.stringify(data))
+        remember(data, true)
         setSession(data)
       })
       .catch((error) => {
@@ -72,15 +73,14 @@ function App() {
     return () => abort.abort()
   }, [code, display, session, exit])
   function enter(session: Session) {
-    localStorage.setItem('room:' + session.code, JSON.stringify(session))
-    localStorage.setItem('lastRoom', session.code)
+    if (!remember(session)) notify('Браузер не сохраняет вход. Не закрывайте и не обновляйте вкладку.')
     history.replaceState(null, '', '/' + session.code)
     setCode(session.code)
     setSession(session)
   }
   const toggle = () => {
     if (!sound) enableFeedback()
-    localStorage.setItem('sound', sound ? 'off' : 'on')
+    write('sound', sound ? 'off' : 'on')
     setSound(!sound)
   }
   return (

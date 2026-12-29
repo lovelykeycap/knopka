@@ -28,6 +28,7 @@ export interface Player {
   name: string
   role: Role
   online: boolean
+  waiting?: boolean
   score: number
   ready: boolean
   eligible: boolean
@@ -52,6 +53,7 @@ export interface Settings {
 }
 export interface Item {
   type: string
+  option?: boolean
   text?: string
   url?: string
   duration?: number
@@ -65,6 +67,11 @@ export interface Point {
   aspectRatio?: number
 }
 export interface Question {
+  mediaElapsed?: number
+  mediaStarts?: Record<string, number>
+  id: number
+  keyContent?: Item[]
+  extraTargets?: Point[]
   context?: string
   answerType?: string
   answerOptions?: { key: string; text: string }[]
@@ -111,8 +118,10 @@ export type Phase =
   | 'reveal'
   | 'finished'
 export interface State {
+  basicVideo?: boolean
   me: string
   turn: number
+  phaseId: number
   phase: Phase
   actions: string[] | null
   players: Player[]
@@ -154,11 +163,20 @@ export function identify(state: State) {
   )
   const find = (id?: string) => state.players.find((p) => p.id === id)
   const can = (action: string) => !!state.actions?.includes(action)
+  const buzzAction = state.actions?.find((action) => action === 'buzz' || action === 'falseStart')
+  // Keep the same button through a penalty or a multi-part question with
+  // false starts disabled. Only the server's actions can enable a press.
+  const showBuzzer =
+    !!buzzAction ||
+    ((state.phase === 'read' || state.phase === 'buzz') &&
+      (!!me.falseStartUntil || (state.question?.type === 'simple' && me.eligible && !me.tried)))
   return {
     me,
     host,
     contestants,
     can,
+    buzzAction,
+    showBuzzer,
     chooser: find(state.chooser),
     active: find(state.question?.active),
     find,

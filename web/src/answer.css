@@ -43,6 +43,9 @@
   background: #dce7ff;
   border-radius: 8px;
 }
+.options button span {
+  white-space: pre-line;
+}
 .options button.selected,
 .options button:enabled:hover {
   background: #ffdf7b;
@@ -112,15 +115,50 @@
   pointer-events: none;
 }
 .map .target {
-  aspect-ratio: 1;
-  border: 3px solid #45ff8a;
-  box-shadow: 0 0 0 2px #061530;
+  box-shadow:
+    inset 0 0 0 2px #45ff8a,
+    0 0 0 1px #061530;
   background: #10df5e45;
   color: #45ff8a;
   border-radius: 50%;
 }
+.map .target svg {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+}
 .map .guess {
   color: #ffde36;
+}
+.map .guess b,
+.map-legend b {
+  display: grid;
+  place-items: center;
+  width: 21px;
+  height: 21px;
+  border-radius: 50%;
+  color: var(--strong);
+  background: #ffde36;
+  box-shadow: 0 0 0 1px var(--strong);
+  font-size: 13px;
+}
+.map .guess b {
+  position: absolute;
+}
+.map-legend {
+  display: flex;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.map-legend button {
+  padding: 6px 10px;
+  background: var(--surface);
+  color: var(--ink);
+}
+.map-legend button[aria-pressed='true'] {
+  background: #ffde36;
 }
 .map .guess svg,
 .map .target svg {
@@ -260,9 +298,6 @@ body:has(.activity:not([hidden])) {
     min-height: 40px;
     height: 40px;
   }
-  .activity .activity-bar .danger {
-    padding: 8px;
-  }
   .activity .time {
     font-size: 14px;
   }
@@ -284,18 +319,4 @@ body:has(.activity:not([hidden])) {
   .cells:has(button:nth-child(6)) {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
-}
-.media-tools {
-  font-size: 14px;
-  max-width: min(440px, 100%);
-  font-weight: 500;
-}
-.media-tools summary {
-  text-decoration: underline;
-  text-underline-offset: 3px;
-  cursor: pointer;
-  padding: 6px;
-}
-.media-tools p {
-  margin: 6px 0;
 }
