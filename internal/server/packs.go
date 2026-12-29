@@ -133,7 +133,7 @@ func (s *Server) readUpload(w http.ResponseWriter, req *http.Request) (*upload, 
 		}
 		u.file = newPack(a.Package, a, tmp)
 		// Only archives selected on the server computer may be passed to
-		// an optional external decoder. LAN uploads still play natively.
+		// the converter. LAN uploads still play natively.
 		ip, _, _ := net.SplitHostPort(req.RemoteAddr)
 		u.file.localUpload = net.ParseIP(ip).IsLoopback()
 		tmp = ""

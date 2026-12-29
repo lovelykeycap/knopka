@@ -27,11 +27,12 @@ type command struct {
 }
 
 type client struct {
-	conn   *websocket.Conn
-	user   *member
-	events chan []byte
-	latest chan game.Snapshot
-	done   chan string
+	basicVideo bool
+	conn       *websocket.Conn
+	user       *member
+	events     chan []byte
+	latest     chan game.Snapshot
+	done       chan string
 }
 
 func (s *Server) socket(w http.ResponseWriter, req *http.Request) {
@@ -49,18 +50,30 @@ func (s *Server) socket(w http.ResponseWriter, req *http.Request) {
 	ws.SetReadLimit(16 << 10)
 	_ = ws.SetReadDeadline(time.Now().Add(10 * time.Second))
 	// Keep the secret out of URLs, proxy logs, and browser histories.
-	var auth struct{ Token string }
+	var auth struct {
+		Token      string
+		BasicVideo bool
+	}
 	if err := ws.ReadJSON(&auth); err != nil {
 		_ = ws.Close()
 		return
 	}
 	c := &client{
-		conn: ws, events: make(chan []byte, 16),
+		basicVideo: auth.BasicVideo,
+		conn:       ws, events: make(chan []byte, 16),
 		latest: make(chan game.Snapshot, 1), done: make(chan string, 1),
 	}
 	r := s.lookup(req.PathValue("code"))
-	if r == nil || !r.connect(c, auth.Token) {
-		c.exit("Комната закрыта или вход устарел. Войдите заново")
+	err = errExpiredLogin
+	if r != nil {
+		err = r.connect(c, auth.Token)
+	}
+	if err != nil {
+		if err == errTabLimit {
+			_ = c.write(websocket.TextMessage, encode(map[string]string{"type": "retry", "error": err.Error()}))
+		} else {
+			c.exit(err.Error())
+		}
 		_ = ws.Close()
 		return
 	}

@@ -22,10 +22,24 @@ const (
 )
 
 var (
+	// Release builds set this path relative to the running server. Only
+	// development builds use the machine's PATH.
+	bundledFFmpeg string
 	conversions   = make(chan struct{}, 2)
 	errConversion = errors.New("FFmpeg не смог преобразовать этот файл")
 	errCache      = errors.New("Не удалось сохранить совместимую версию медиафайла")
 )
+
+func ffmpegPath() (string, error) {
+	if bundledFFmpeg == "" {
+		return exec.LookPath("ffmpeg")
+	}
+	server, err := os.Executable()
+	if err != nil {
+		return "", err
+	}
+	return exec.LookPath(filepath.Join(filepath.Dir(server), bundledFFmpeg))
+}
 
 // Compatible converts one local asset on demand. The original remains
 // available to other players throughout conversion. Never call this for a
@@ -64,7 +78,7 @@ func (a *Archive) Compatible(id, kind string) (io.ReadSeekCloser, string, error)
 }
 
 func (a *Archive) convert(m *asset, source, target string) error {
-	program, err := exec.LookPath("ffmpeg")
+	program, err := ffmpegPath()
 	if err != nil {
 		return errors.New("На компьютере ведущего не найден FFmpeg")
 	}
@@ -125,7 +139,7 @@ func ffmpegArgs(ctx context.Context, program, kind, target string) []string {
 	probe := exec.CommandContext(ctx, program, "-hide_banner", "-protocols")
 	probe.Env = []string{"LC_ALL=C"}
 	protocols, _ := probe.Output()
-	if bytes.Contains(protocols, []byte("\n  fd\n")) {
+	if bytes.Contains(bytes.ReplaceAll(protocols, []byte("\r\n"), []byte("\n")), []byte("\n  fd\n")) {
 		args = append(args, "-protocol_whitelist", "fd", "-fd", "0", "-i", "fd:")
 	} else {
 		args = append(args, "-protocol_whitelist", "pipe", "-i", "pipe:0")
@@ -133,7 +147,7 @@ func ffmpegArgs(ctx context.Context, program, kind, target string) []string {
 	args = append(args, "-map_metadata", "-1", "-map_chapters", "-1", "-sn", "-dn")
 	if kind == "video" {
 		args = append(args, "-map", "0:V:0", "-map", "0:a:0?", "-c:v", "libx264",
-			"-threads:v", "2", "-preset", "veryfast", "-crf", "23", "-pix_fmt", "yuv420p",
+			"-threads:v", "2", "-preset", "ultrafast", "-crf", "26", "-pix_fmt", "yuv420p",
 			"-vf", "scale=w='min(1280,iw)':h='min(720,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2",
 			"-f", "mp4")
 	} else {

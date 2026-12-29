@@ -11,6 +11,26 @@ import (
 	"testing"
 )
 
+func TestPackagedFFmpegIgnoresPath(t *testing.T) {
+	server, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	previous := bundledFFmpeg
+	t.Cleanup(func() { bundledFFmpeg = previous })
+	// Use the test binary as a stand-in. No process is launched.
+	bundledFFmpeg = filepath.Base(server)
+	t.Setenv("PATH", t.TempDir())
+	if got, err := ffmpegPath(); err != nil || got != server {
+		t.Fatalf("expected %q next to the executable, got %q (%v)", server, got, err)
+	}
+	bundledFFmpeg = filepath.Join("missing", filepath.Base(server))
+	t.Setenv("PATH", filepath.Dir(server))
+	if _, err := ffmpegPath(); err == nil {
+		t.Fatal("missing bundled encoder should not fall back to PATH")
+	}
+}
+
 func TestCompatibleClick(t *testing.T) {
 	if _, err := exec.LookPath("ffmpeg"); err != nil {
 		t.Skip("optional FFmpeg not installed")

@@ -139,6 +139,7 @@ func (s *Server) sweep(now time.Time, stopping bool) {
 	}
 	for _, r := range s.roomList() {
 		r.mu.Lock()
+		r.expirePending(now)
 		if stopping || (!r.idleSince.IsZero() && now.Sub(r.idleSince) >= roomLifetime) {
 			r.shutdown("Комната закрыта")
 		}

@@ -51,6 +51,20 @@ func mediaContentType(file io.ReadSeeker, name string) (string, error) {
 	return kind, nil
 }
 
+func (r *room) compatible(p *pack, id, kind string) (io.ReadSeekCloser, string, error) {
+	// Most conversions finish well inside the normal loading window. Extend
+	// only when needed, never holding the room lock while the encoder works.
+	wait := time.AfterFunc(8*time.Second, func() {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		if !r.closed && r.pack == p && r.game.WaitForConversion(id, 50*time.Second) {
+			r.broadcast()
+		}
+	})
+	defer wait.Stop()
+	return p.archive.Compatible(id, kind)
+}
+
 func (s *Server) media(w http.ResponseWriter, req *http.Request) {
 	r := s.lookup(req.PathValue("code"))
 	if r == nil {
@@ -73,12 +87,16 @@ func (s *Server) media(w http.ResponseWriter, req *http.Request) {
 	var name string
 	var err error
 	variant := req.URL.Query().Get("compat")
+	auto := variant == "auto"
+	if auto {
+		variant = ""
+	}
 	if variant != "" {
 		if !p.localUpload {
 			fail(w, http.StatusForbidden, "Для преобразования загрузите пак через localhost на компьютере с сервером")
 			return
 		}
-		file, name, err = p.archive.Compatible(id, variant)
+		file, name, err = r.compatible(p, id, variant)
 	} else {
 		file, name, err = p.archive.Open(id)
 	}
@@ -91,6 +109,24 @@ func (s *Server) media(w http.ResponseWriter, req *http.Request) {
 			fail(w, http.StatusUnprocessableEntity, "Не удалось извлечь файл из пака")
 		}
 		return
+	}
+	// Inspect MP4 metadata only when a client needs a format decision. The
+	// ordinary GET (including byte ranges) can serve original bytes directly.
+	if auto || req.Method == http.MethodHead && variant == "" {
+		if ext := strings.ToLower(path.Ext(name)); ext == ".mp4" || ext == ".m4v" || ext == ".mov" {
+			hasAudio, needsCompatibility := inspectMP4(file)
+			if hasAudio {
+				w.Header().Set("X-Knopka-Has-Audio", "1")
+			}
+			if auto && needsCompatibility && p.localUpload {
+				// Keep the original available if the converter cannot read
+				// this clip. The browser may still be able to play it.
+				if converted, label, err := r.compatible(p, id, "video"); err == nil {
+					file.Close()
+					file, name, variant = converted, label, "video"
+				}
+			}
+		}
 	}
 	defer file.Close()
 	kind, err := mediaContentType(file, name)

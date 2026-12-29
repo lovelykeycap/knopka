@@ -54,7 +54,8 @@
       for (const el of audio) el.muted = muted
     }
     if (event === 'keydown' || event === 'keyup') {
-      document.dispatchEvent(new KeyboardEvent(event, { code, key, bubbles: true, cancelable: true }))
+      const target = document.activeElement || document.body
+      target.dispatchEvent(new KeyboardEvent(event, { code, key, bubbles: true, cancelable: true }))
     }
   })
   addEventListener('error', (e) => {
@@ -82,9 +83,19 @@
       .join('\n')
     let keys = []
     if (source.includes('keydown') && !/touchstart|pointerdown/.test(source)) {
-      keys = ['ArrowLeft', 'ArrowUp', 'ArrowDown', 'ArrowRight', 'Space', 'KeyJ', 'KeyK', 'KeyL'].filter(
-        (code) => source.includes(code),
-      )
+      const codes = [
+        'ArrowLeft',
+        'ArrowUp',
+        'ArrowDown',
+        'ArrowRight',
+        'Space',
+        'KeyJ',
+        'KeyK',
+        'KeyL',
+        'KeyQ',
+        'KeyE',
+      ]
+      keys = codes.filter((code) => source.includes(code))
       if (!keys.length && /['"]q['"]/i.test(source) && /['"]e['"]/i.test(source)) keys = ['KeyQ', 'KeyE']
     }
     if (source.includes('pointermove')) {

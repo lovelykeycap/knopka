@@ -16,7 +16,15 @@ import (
 	"quizlan/internal/game"
 )
 
-const maxMembers = 40
+const (
+	maxMembers  = 40
+	joinTimeout = 30 * time.Second
+)
+
+var (
+	errExpiredLogin = errors.New("Комната закрыта или вход устарел. Войдите заново")
+	errTabLimit     = errors.New("Уже открыто 8 вкладок. Закройте одну из них, чтобы подключиться здесь")
+)
 
 // All mutations (including timers and reconnects) and snapshot construction
 // are serialized by mu. JSON encoding of game state and socket writes run
@@ -27,6 +35,7 @@ type room struct {
 	game      *game.Game
 	pack      *pack
 	members   map[string]*member // private login token -> participant
+	pending   map[string]reservation
 	chat      []chatMessage
 	closed    bool
 	idleSince time.Time
@@ -38,10 +47,17 @@ type member struct {
 	chatRate       bucket
 }
 
+type reservation struct {
+	user  *member
+	until time.Time
+}
+
 type login struct {
 	Code  string `json:"code"`
 	Token string `json:"token"`
 	ID    string `json:"id"`
+	Name  string `json:"name"`
+	Role  string `json:"role"`
 }
 
 type chatMessage struct {
@@ -66,6 +82,7 @@ func (s *Server) create(w http.ResponseWriter, req *http.Request) {
 
 	r := &room{
 		game: game.New(), members: make(map[string]*member),
+		pending:   make(map[string]reservation),
 		idleSince: time.Now(), chat: []chatMessage{},
 	}
 	host, err := r.add(u.name, "host")
@@ -150,9 +167,6 @@ func (s *Server) join(w http.ResponseWriter, req *http.Request) {
 
 	r.mu.Lock()
 	login, err := r.add(input.Name, input.Role)
-	if err == nil {
-		r.broadcast()
-	}
 	r.mu.Unlock()
 	if err != nil {
 		fail(w, http.StatusBadRequest, err.Error())
@@ -169,21 +183,68 @@ func (r *room) add(name, role string) (login, error) {
 		return login{}, errors.New("В комнате нет свободных мест")
 	}
 	user := &member{id: rand.Text()[:12], name: strings.TrimSpace(name), role: role, tabs: make(map[*client]bool)}
-	if err := r.game.Join(user.id, user.name, role); err != nil {
-		return login{}, err
-	}
-	r.game.SetOnline(user.id, false)
 	token := rand.Text()
-	r.members[token] = user
-	return login{Code: r.code, ID: user.id, Token: token}, nil
+	if role == "host" {
+		if err := r.game.Join(user.id, user.name, role); err != nil {
+			return login{}, err
+		}
+		r.game.SetOnline(user.id, false)
+		r.members[token] = user
+	} else {
+		// A lost HTTP response must not occupy a seat, change the chooser
+		// or erase undo history. Only the first successful socket joins.
+		if err := r.game.CanJoin(user.id, user.name, role); err != nil {
+			return login{}, err
+		}
+		now := time.Now()
+		r.expirePending(now)
+		// Allow one full room of clients to retry a lost response at once.
+		if len(r.pending) >= 2*maxMembers {
+			return login{}, errors.New("Слишком много попыток входа. Повторите через 30 секунд")
+		}
+		r.pending[token] = reservation{user, now.Add(joinTimeout)}
+	}
+	return login{Code: r.code, ID: user.id, Name: user.name, Role: role, Token: token}, nil
 }
 
-func (r *room) connect(c *client, token string) bool {
+func (r *room) expirePending(now time.Time) {
+	for token, entry := range r.pending {
+		if !now.Before(entry.until) {
+			delete(r.pending, token)
+		}
+	}
+}
+
+func (r *room) connect(c *client, token string) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if r.closed {
+		return errExpiredLogin
+	}
 	member := r.members[token]
-	if r.closed || member == nil || len(member.tabs) >= 8 {
-		return false
+	if member == nil {
+		entry, ok := r.pending[token]
+		delete(r.pending, token)
+		if !ok || !time.Now().Before(entry.until) {
+			return errExpiredLogin
+		}
+		if len(r.members) >= maxMembers {
+			return errors.New("В комнате нет свободных мест")
+		}
+		member = entry.user
+		if err := r.game.Join(member.id, member.name, member.role); err != nil {
+			return err
+		}
+		r.members[token] = member
+		// A delayed duplicate must not resurrect this name after a leave.
+		for other, pending := range r.pending {
+			if strings.EqualFold(pending.user.name, member.name) {
+				delete(r.pending, other)
+			}
+		}
+	}
+	if len(member.tabs) >= 8 {
+		return errTabLimit
 	}
 	c.user = member
 	member.tabs[c] = true
@@ -191,7 +252,7 @@ func (r *room) connect(c *client, token string) bool {
 	r.game.SetOnline(member.id, true)
 	r.broadcast()
 	c.send(r.history())
-	return true
+	return nil
 }
 
 func (r *room) disconnect(c *client) {
@@ -254,13 +315,31 @@ func (r *room) tick() {
 	}
 }
 
+// Serve the same version to the host and the phones so the playback clock
+// starts after the shared conversion. Never wait for FFmpeg under r.mu.
+func (r *room) basicVideo() bool {
+	if !r.pack.localUpload {
+		return false
+	}
+	for _, m := range r.members {
+		for c := range m.tabs {
+			if c.basicVideo {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func (r *room) broadcast() {
+	basicVideo := r.basicVideo()
 	for _, m := range r.members {
 		if len(m.tabs) == 0 {
 			continue
 		}
 		// Different roles and players may see different answers or bets.
 		state := r.game.View(m.id)
+		state.BasicVideo = basicVideo
 		for c := range m.tabs {
 			c.state(state)
 		}
