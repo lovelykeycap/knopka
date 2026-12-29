@@ -33,3 +33,4 @@ linux: web
 
 release: windows linux macos-server
 	python3 packaging/pack.py
+	python3 packaging/ffmpeg.py sources

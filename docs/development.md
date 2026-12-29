@@ -35,6 +35,10 @@ go run .
 
 `make macos` на Mac с Apple Silicon и Command Line Tools собирает `release/Кнопка.app`. При первой сборке [скрипт](../packaging/macos/ffmpeg.sh) скачивает исходники FFmpeg, x264 и dav1d, проверяет контрольные суммы и собирает автономный конвертер. Повторные сборки используют кеш в `build/ffmpeg/macos`.
 
-`make release` на том же Mac с Python 3 создаёт три ZIP в `dist/`. В macOS конвертер находится внутри приложения, в Windows и Linux — в папке `libexec` рядом с программой. [Скрипт упаковки](../packaging/ffmpeg.py) извлекает проверенные версии для x64 из архивов imageio-ffmpeg. Для сборки нужен интернет, для работы конвертера он не требуется. Чтобы проверить автоматический переход на совместимую дорожку, запустите `KNOPKA_BINARY="$PWD/release/Кнопка.app/Contents/MacOS/knopka-server" CHECK_FFMPEG=1 npm run check:browser`.
+В macOS конвертер находится внутри приложения, в Windows и Linux — в папке `libexec` рядом с программой. [Скрипт упаковки](../packaging/ffmpeg.py) извлекает проверенные версии для x64 из архивов imageio-ffmpeg. Интернет нужен только для загрузки зависимостей. Чтобы проверить автоматический переход на совместимую дорожку, запустите `KNOPKA_BINARY="$PWD/release/Кнопка.app/Contents/MacOS/knopka-server" CHECK_FFMPEG=1 npm run check:browser`.
 
-При отправке аннотированного тега вида `v1.1.0` [сценарий релиза](../.github/workflows/release.yml) запускает тесты и публикует сборки в GitHub Releases. Описание релиза берётся из сообщения тега. Команда `python3 packaging/ffmpeg.py sources` после `make release` собирает отдельный архив с исходниками FFmpeg для трёх платформ, зависимостями сборки macOS и рецептом сборки Linux.
+## Выпуск версии
+
+1. На том же Mac с Python 3 выполните `make test release`. Тесты и сборка для всех трёх платформ проходят локально.
+2. Вручную создайте [релиз на GitHub](https://github.com/lovelykeycap/knopka/releases/new) для собранного коммита.
+3. Прикрепите из `dist/` три ZIP и архив исходников `ffmpeg-sources.tar`. Сохраните имена файлов, чтобы ссылки в README работали. Опубликуйте релиз.
